@@ -113,7 +113,9 @@ Contracts: `HandshakeReactive` [0x2BF7626cfFcB1f8c3ae7feF12fE2cdF5fd770843](http
 (Base), vault `0xefE5418466A73FD98Bdbe9B3270194117675ff03`. Setup on Reactive mainnet: [linkEscrow](https://reactscan.net/tx/0x9c6363c7b5315e77cb86f02633447b16f906bd05e914585f69b266141c29de4d),
 [setBurnRate](https://reactscan.net/tx/0x2d1042589c70f9495a5be1b7bec14336cafc504104d7739e402b9f0bb7d56fc1). The watcher started with about
 5 REACT (bought on Base and bridged with Reactive's bridge); at 09:01 UTC it still held 4.755 REACT with no debt, its cron still running,
-and `fundedUntil()` read 29 Nov 01:22 UTC. Funding the run took about $2.80 (0.001 ETH and 1.1 USDC), 1 USDC of it the bounty itself. Hashes also in
+and `fundedUntil()` read 29 Nov 01:22 UTC. It was not topped up after that (no spending while we are short), so the mainnet watcher
+ran funded from 26 to 29 Nov and a bounty posted on the mainnet pair after its REACT runs out is not watched; the run above stays
+proven by its hashes. Funding the run took about $2.80 (0.001 ETH and 1.1 USDC), 1 USDC of it the bounty itself. Hashes also in
 `demo_log.md` and `deployments-mainnet.json`.
 
 ## Event cap, live (v6 on testnets, 26 Nov 2026)
