@@ -86,7 +86,7 @@ refund-usdc)
   loadkey
   DL=$(( $(date +%s) + ${REFUND_MIN:-45}*60 )); AMT=${BOUNTY_USDC_UNITS:-1000000}
   RB=$(cast balance --rpc-url $RN $(get reactive)); echo "watcher balance $RB wei REACT"
-  [ "$RB" -gt 1000000000000000000 ] || { echo "STOP: watcher under 1 REACT; top up first"; exit 4; }
+  python3 -I -c "import sys; sys.exit(0 if int(sys.argv[1]) > 10**18 else 1)" "$RB" || { echo "STOP: watcher under 1 REACT; top up first"; exit 4; }  # bash -gt overflows above 9.2e18 wei
   FEE=$(cast call --rpc-url $BASE $(get escrow) 'postFee()(uint256)' | awk '{print $1}')
   h=$(cast send --rpc-url $BASE --private-key "$HS_MAIN_KEY" $USDC 'approve(address,uint256)' $(get escrow) $AMT --json | python3 -I -c "import json,sys;r=json.load(sys.stdin);print(r['transactionHash'], r['status'])")
   note "USDC approve $AMT to the escrow (refund test): $h"
