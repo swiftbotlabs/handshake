@@ -4,7 +4,7 @@ Post a bounty and walk away. Handshake pays the winner the moment the chain prov
 happened, and refunds you by itself if the deadline passes. No keeper bot, no server, no reminder in your calendar.
 
 **On mainnet (26 Nov 2026): a 1 USDC bounty on Base, watched from Reactive mainnet, was paid to an outside address 69 s after it was
-posted and 2 s after the proof, with nobody touching it.** Every hash: [Mainnet run](#mainnet-run-26-nov-2026).
+posted and 2 s after the proof, with nobody touching it.** Every hash: [Mainnet run](#mainnet-runs-26-nov-and-1-dec-2026).
 
 **On chain so far (testnets): 9 proofs seen, 7 paid, 2 ignored by design, 4 unattended refunds, 0 stuck; median 2 s proof to payout (max 2 s).** Every loop with every hash, rebuilt from chain data by a script:
 [evidence/EVIDENCE.md](evidence/EVIDENCE.md) ([CSV](evidence/triples.csv)). Replay any loop locally without sending anything:
@@ -335,7 +335,7 @@ wrong; the allowlist is emitted before the condition; only the issuer can restri
 
 ## Limits
 
-- One mainnet run so far (Reactive mainnet + Base, a 1 USDC bounty, [above](#mainnet-run-26-nov-2026)); every other loop is on testnets.
+- One mainnet run so far (Reactive mainnet + Base, a 1 USDC bounty, [above](#mainnet-runs-26-nov-and-1-dec-2026)); every other loop is on testnets.
 - On the testnets posting fees buy the watcher's REACT on chain (Reactive's faucet contract). Mainnet has no such on-ramp contract
   today, so there `reactFunder` is zero and the operator buys and bridges REACT by hand (cents a day at 17 Nov prices).
 - A wildcard proof on a busy contract (like WETH9) runs `react()` for every matching log until it pays, so keep such deadlines short.

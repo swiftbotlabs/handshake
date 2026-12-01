@@ -1,14 +1,14 @@
 {
- "total_usd": 1.9058,
- "spent_usd": 0.9058,
+ "total_usd": 1.9325,
+ "spent_usd": 0.9325,
  "bounty_usd": 1.0,
  "winner_kind": "contract",
- "rn_gas": 2687748,
- "base_gas": 3540021,
+ "rn_gas": 2687736,
+ "base_gas": 3540009,
  "rx_fund_wei": 5000000000000000000,
  "base_value_wei": 520000000000000,
  "react_ops": 0.577665,
- "eth_usd": 1636.28,
- "react_usd": 0.00195147,
- "supplies_last_hour": 6
+ "eth_usd": 1686.94,
+ "react_usd": 0.00193607,
+ "supplies_last_hour": 9
 }
