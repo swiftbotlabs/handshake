@@ -5,6 +5,7 @@
 #   script/mainnet_run.sh deploy  : deploy + link + burn rate (needs HS_MAIN_KEY in /home/agent/agent/secrets/handshake_mainnet.env)
 #   script/mainnet_run.sh bounty  : post the Aave bounty (value BOUNTY_ETH, default 0.0005) with a 6 h deadline, cron on
 #   script/mainnet_run.sh bounty-usdc : the same bounty paid in USDC (BOUNTY_USDC_UNITS, default 1 USDC): the planned live mode
+#   script/mainnet_run.sh refund-usdc : an unwinnable USDC bounty (deadline +REFUND_MIN, default 45 min) that must refund itself on cron
 # Writes deployments-mainnet.json and appends hashes to demo_log.md. Prints addresses/hashes only, never the key.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -79,4 +80,18 @@ PY
       "First to supply USDC to Aave v3 on Base" $DL "(8453,$POOL,$TS,true,$(cast to-uint256 $USDC),2,0)" $USDC $AMT --value $FEE --json \
       | python3 -I -c "import json,sys;r=json.load(sys.stdin);print(r['transactionHash'], r['status'])")
   note "postProofToken on Aave v3 Base (Supply reserve=USDC pinned, winner=onBehalfOf), $AMT USDC units, fee $FEE wei, deadline +6 h: $h" ;;
+refund-usdc)
+  # A mainnet self-refund: the same Aave watch, but with a minimum nobody can meet (data word 0 of Supply is an address, always < 2^160;
+  # minValue 2^255), so no proof ever qualifies and the first Cron1000 tick after the deadline must refund the issuer, with nobody acting.
+  loadkey
+  DL=$(( $(date +%s) + ${REFUND_MIN:-45}*60 )); AMT=${BOUNTY_USDC_UNITS:-1000000}
+  RB=$(cast balance --rpc-url $RN $(get reactive)); echo "watcher balance $RB wei REACT"
+  [ "$RB" -gt 1000000000000000000 ] || { echo "STOP: watcher under 1 REACT; top up first"; exit 4; }
+  FEE=$(cast call --rpc-url $BASE $(get escrow) 'postFee()(uint256)' | awk '{print $1}')
+  h=$(cast send --rpc-url $BASE --private-key "$HS_MAIN_KEY" $USDC 'approve(address,uint256)' $(get escrow) $AMT --json | python3 -I -c "import json,sys;r=json.load(sys.stdin);print(r['transactionHash'], r['status'])")
+  note "USDC approve $AMT to the escrow (refund test): $h"
+  h=$(cast send --rpc-url $BASE --private-key "$HS_MAIN_KEY" $(get escrow) 'postProofToken(string,uint256,(uint256,address,uint256,bool,uint256,uint8,uint256),address,uint256)' \
+      "Refund test: nobody can win this, it must refund itself" $DL "(8453,$POOL,$TS,true,$(cast to-uint256 $USDC),2,$(cast to-uint256 0x8000000000000000000000000000000000000000000000000000000000000000))" $USDC $AMT --value $FEE --json \
+      | python3 -I -c "import json,sys;r=json.load(sys.stdin);print(r['transactionHash'], r['status'])")
+  note "postProofToken REFUND TEST (unwinnable minimum), $AMT USDC units, fee $FEE wei, deadline $(date -u -d @$DL +%FT%TZ): $h" ;;
 esac
