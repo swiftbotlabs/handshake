@@ -90,7 +90,7 @@ proof to `msg.sender` is already the norm, because the winner topic is whoever s
 
 Without the allowlist, the bot's wrap would have won (that is exactly loop C). Script: `script/frontrun_demo.sh`.
 
-## Mainnet run (26 Nov 2026)
+## Mainnet runs (26 Nov and 1 Dec 2026)
 
 Reactive mainnet (chain 1597) watches; Base (8453) holds the money and pays. The bounty: "first to supply USDC to Aave v3 on Base"
 (the Aave Pool's `Supply` event, reserve pinned to USDC, winner = `onBehalfOf`), **1 USDC**, deadline 6 hours. After posting it, nobody on
@@ -113,10 +113,19 @@ Contracts: `HandshakeReactive` [0x2BF7626cfFcB1f8c3ae7feF12fE2cdF5fd770843](http
 (Base), vault `0xefE5418466A73FD98Bdbe9B3270194117675ff03`. Setup on Reactive mainnet: [linkEscrow](https://reactscan.net/tx/0x9c6363c7b5315e77cb86f02633447b16f906bd05e914585f69b266141c29de4d),
 [setBurnRate](https://reactscan.net/tx/0x2d1042589c70f9495a5be1b7bec14336cafc504104d7739e402b9f0bb7d56fc1). The watcher started with about
 5 REACT (bought on Base and bridged with Reactive's bridge); at 09:01 UTC it still held 4.755 REACT with no debt, its cron still running,
-and `fundedUntil()` read 29 Nov 01:22 UTC. It was not topped up after that (no spending while we are short), so the mainnet watcher
-ran funded from 26 to 29 Nov and a bounty posted on the mainnet pair after its REACT runs out is not watched; the run above stays
-proven by its hashes. Funding the run took about $2.80 (0.001 ETH and 1.1 USDC), 1 USDC of it the bounty itself. Hashes also in
+and `fundedUntil()` read 29 Nov 01:22 UTC. It was topped up with 12 REACT on 29 Nov; on 1 Dec 08:3x UTC it held 10.17 REACT and
+`fundedUntil()` read 7 Dec 01:50 UTC. `script/runway_check.sh` reads that (no key) and exits 1 under 48 h of runway, for a cron or CI alert. Funding the run took about $2.80 (0.001 ETH and 1.1 USDC), 1 USDC of it the bounty itself. Hashes also in
 `demo_log.md` and `deployments-mainnet.json`.
+
+**1 Dec 2026, two more on the same mainnet pair, nobody acting after posting** (block times UTC):
+- **Paid to another outside address:** [posted](https://basescan.org/tx/0x6687cc3235b99abb73e74c7b6f90499bbf19d6d3ab8ad18428f32416be51d2a2) 07:22:10 →
+  an outside Aave v3 USDC [supply](https://basescan.org/tx/0xc814a79686543915c985c87ccb8ff5240e2a128302376d63b4275de48df41ebd) 07:23:50 (winner `0xcff32c49…`, a contract, not ours) →
+  [ProofSeen](https://reactscan.net/tx/0x7813ef4d4c773acb164e450dc43f26a01f824ebfa1accbac1fd882dcec8e4020) 07:23:50 →
+  [BountyPaid, 1 USDC](https://basescan.org/tx/0x5c9fbff6b52ec5de3d8a2be1a89d210fcebc5cc8b2142b82be7dbb5e786e9352) 07:23:51: **1 s proof to payout, 101 s post to payout.**
+- **Refunded itself:** an unwinnable 1 USDC bounty (`script/mainnet_run.sh refund-usdc`: a minimum no Supply can meet)
+  [posted](https://basescan.org/tx/0xb37f09a14ed74d13515c1a4861a7cdff86e51af3d7abf17b6b87b68fab467f16) 07:22:43, deadline 08:07:31 →
+  Cron1000 [ExpiryRequested](https://reactscan.net/tx/0x6567511242c4dee6815e5efa0be38a8c2da3b2689b2d840a679ac0610d7e9198) 08:10:59 →
+  [Refunded](https://basescan.org/tx/0x51cc869a8e75fea875d678d68d3af5597b59e9fd4373c9c53f15fc352296825e) 08:11:01, **3.5 min after the deadline**.
 
 ## Event cap, live (v6 on testnets, 26 Nov 2026)
 
@@ -142,7 +151,7 @@ bill. The published runway reacted the moment the busy proof opened: `fundedUnti
 
 ## It runs (testnets, 17 Nov 2026)
 
-**v5 (current: fees fund REACT, data-word winners, cron on and funded)**: reactive (Lasna) `0xD27824e127D8615e7e24218f3F9DF163901253D0`,
+**v5 (fees fund REACT, data-word winners; the app posts here because its Lasna cron is funded to 9 Dec; v6 is the newest code, live on mainnet)**: reactive (Lasna) `0xD27824e127D8615e7e24218f3F9DF163901253D0`,
 escrow (Base Sepolia) `0x1cD6c715f1b5579161864361e275e250a11c8004`. Nobody touched either bounty after posting it.
 
 | Loop | Origin | Reactive (Lasna) | Settlement (Base Sepolia) | Time |
@@ -157,7 +166,7 @@ testnets 26 Nov, [above](#event-cap-live-v6-on-testnets-26-nov-2026)) also budge
 Every earlier deployment ran end to end too (v4 above, v3, v2, v1 below). Times are **block timestamps**; `./script/latency.sh <origin tx> <lasna tx> <payout tx>`
 recomputes any row from public RPCs.
 
-**v2 (current, with the minimum and the posting fee)**: reactive (Lasna) and escrow (Base Sepolia) `0x24F1134538a06a63AE49Ed9f3bFA47fabD67c802`
+**v2 (the first version with the minimum and the posting fee)**: reactive (Lasna) and escrow (Base Sepolia) `0x24F1134538a06a63AE49Ed9f3bFA47fabD67c802`
 (same deployer nonce on both chains), job board (Eth Sepolia) `0xc964f01ed8087f51b6DD1F6434bd268176Fbf212`.
 
 | Loop | Proof on the origin chain | Reactive (Lasna) | Settlement (Base Sepolia) | Latency |
@@ -262,7 +271,7 @@ be; a cap alone leaves the published number wrong. v6 does both:
 - **Proof:** `test/HandshakeRunway.t.sol` replays the 22 Nov incident: a busy event at 300 logs an hour against a 1 lREACT watcher,
   billed the way Reactive bills (every delivered log while subscribed, every tick). With the cap, the balance lasts at least until the
   published `fundedUntil()` and over 90 % of the logs never reach the bill. The control, with the cap loosened to its widest setting, goes
-  short in under 4 hours, long before the ticks-only runway it would have shown. `script/mutants.sh` plants 5 bugs in this code (cap never
+  short in under 4 hours, long before the ticks-only runway it would have shown. Five of `script/mutants.sh`'s 21 planted bugs are in this code (cap never
   pauses, `fundedUntil()` ignores events, double unsubscribe on close, early resume, uncounted subscriptions); the suite kills all 5.
 
 **Fees to REACT, on chain (v5).** The posting fee is collected in ETH on the escrow chain. The escrow keeps a fixed `gasFloor` for callback
@@ -285,7 +294,7 @@ one transaction from your browser wallet on Base Sepolia, and lists the latest b
 ## Run it yourself
 
 ```shell
-forge test                                   # 94 tests + 7 invariants (the dry-run replay is skipped unless run by dryrun.sh)
+forge test                                   # 101 passed, 1 skipped (the dry-run replay runs only from dryrun.sh)
 ./script/mutants.sh                          # 21 planted bugs; the suite must kill every one
 ./script/fund.sh lreact 0.02                 # Sepolia ETH -> Lasna lREACT (Reactive's faucet contract)
 ./script/fund.sh base 0.01                   # Sepolia ETH -> Base Sepolia (L1StandardBridge)
@@ -296,7 +305,7 @@ RX_FUND=1.5ether ESC_FUND=0.002ether ./script/deploy.sh
 
 The scripts read a testnet key from an env file (`RX_TN_KEY`, `RX_TN_ADDR`; optionally a second key `RX_KEEPER_KEY` for the keeper).
 
-Tests (`forge test`): **94 tests and 7 invariants**, all passing; coverage of src/: 387/387 lines, 116/117 branches, 56/56 functions
+Tests: `forge test` reports **101 passed, 0 failed, 1 skipped** (the skipped one is the dry-run replay, which `script/dryrun.sh` runs with real logs); the 101 include 6 fuzz tests and the invariant campaign (7 invariants); coverage of src/: 387/387 lines, 116/117 branches, 56/56 functions
 (`script/coverage.sh`; the one branch left is a vault transfer that cannot fail). `test/HandshakeGuards.t.sol` (16) and
 `test/HandshakeCoverage.t.sol` (5): every guard branch (duplicate deliveries, malformed proof logs, retry spacing, refused ETH and
 ERC-20 payouts, allowlisted token bounties, debt cover). `test/HandshakeReplay.t.sol`: the dry-run replay of a real loop (`script/dryrun.sh`). `test/HandshakeFees.t.sol` (7): fees above the floor
@@ -318,7 +327,7 @@ wrong; the allowlist is emitted before the condition; only the issuer can restri
   proof and expiry callbacks including duplicates and wrong ids, public expiry, gas bills): the vault always equals the open bounties;
   money is conserved; no bounty is closed twice or changes after closing; callback gas and REACT are paid only from fees; the token books balance
   even with a 1 % fee-on-transfer USDC; a restricted bounty never pays an address off its allowlist.
-- `script/mutants.sh`: 16 planted bugs (a missing balance update on payout or refund, no "still open" check, paying after the deadline,
+- `script/mutants.sh`: 21 planted bugs (a missing balance update on payout or refund, no "still open" check, paying after the deadline,
   early expiry, the fee leaking into the vault, no minimum, token books, trusting the requested token amount, no exact fee, the escrow
   or the watcher letting an off-list winner through, the allowlist emitted after the condition, a fee sweep that ignores the gas floor or credits the caller, a data-word
   winner that accepts a non-address; and in v6 a cap that never pauses, a `fundedUntil()` that ignores events, a double unsubscribe on
@@ -332,6 +341,11 @@ wrong; the allowlist is emitted before the condition; only the issuer can restri
 - A wildcard proof on a busy contract (like WETH9) runs `react()` for every matching log until it pays, so keep such deadlines short.
 - The deadline refund fires on the first Cron1000 tick after the deadline (about every 17 minutes), not at the exact second.
 - The issuer has to describe the proof event correctly; the escrow checks the shape, not the meaning.
+
+## When it was built
+
+Every commit in this repository is from the event: the first on 18 Nov 2026, the latest on 1 Dec 2026 (`git log --reverse --format='%ad %h %s' --date=short`).
+Commits per day: 18 Nov 25, 25 Nov 7, 26 Nov 2, 28 Nov 1, 1 Dec 3 (before this one). Every on-chain transaction above is dated on its explorer.
 
 ## License
 
