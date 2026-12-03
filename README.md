@@ -205,6 +205,8 @@ All are **exact matches** (creation and runtime bytecode) except where the table
 | mainnet (v6 code) | HandshakeReactive | Reactive mainnet (1597) | `0x2BF7626cfFcB1f8c3ae7feF12fE2cdF5fd770843` | [Sourcify](https://repo.sourcify.dev/1597/0x2BF7626cfFcB1f8c3ae7feF12fE2cdF5fd770843) (runtime exact match) |
 | mainnet | HandshakeEscrow | Base (8453) | `0x1cf9930fbCa7F7F5D76fe99710CC2047E88e0a1e` | [Sourcify](https://repo.sourcify.dev/8453/0x1cf9930fbCa7F7F5D76fe99710CC2047E88e0a1e) |
 | mainnet | BountyVault | Base (8453) | `0xefE5418466A73FD98Bdbe9B3270194117675ff03` | [Sourcify](https://repo.sourcify.dev/8453/0xefE5418466A73FD98Bdbe9B3270194117675ff03) (match; metadata differs) |
+| mainnet, Aave guard (3 Dec) | HandshakeReactive | Reactive mainnet (1597) | `0xB1829f438e42A8a6Fc1a63eC01E3B035B46199eB` | [Sourcify](https://repo.sourcify.dev/1597/0xB1829f438e42A8a6Fc1a63eC01E3B035B46199eB) (exact match) |
+| mainnet, Aave guard (3 Dec) | HandshakeEscrow | Base (8453) | `0x011aD6cB25774b5Ae2613E2CAc6D7E78Ca47b6D9` | [Sourcify](https://repo.sourcify.dev/8453/0x011aD6cB25774b5Ae2613E2CAc6D7E78Ca47b6D9) (exact match) |
 | v5 (fees -> REACT, data-word winners) | HandshakeReactive | Reactive Lasna (5318007) | `0xD27824e127D8615e7e24218f3F9DF163901253D0` | [Sourcify](https://repo.sourcify.dev/5318007/0xD27824e127D8615e7e24218f3F9DF163901253D0) |
 | v5 | HandshakeEscrow | Base Sepolia (84532) | `0x1cD6c715f1b5579161864361e275e250a11c8004` | [Sourcify](https://repo.sourcify.dev/84532/0x1cD6c715f1b5579161864361e275e250a11c8004) |
 | v5 | BountyVault | Base Sepolia | `0x3B05973D540d653B2F6E05Ee351648Bc0862182c` | [Sourcify](https://repo.sourcify.dev/84532/0x3B05973D540d653B2F6E05Ee351648Bc0862182c) |
