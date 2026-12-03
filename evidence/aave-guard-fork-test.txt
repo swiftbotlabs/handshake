@@ -1,0 +1,16 @@
+Ran 2 tests for test/AaveGuardFork.t.sol:AaveGuardForkTest
+[PASS] test_fork_guardLoopOnRealAavePool() (gas: 6066178)
+Logs:
+  Base block 65749742
+  WETH reserve: LTV bps 8100
+  WETH reserve: liquidation threshold bps 8400
+  WETH reserve: liquidation bonus bps (10000 = none) 10500
+  owner HF after 2 USDC borrow (1e18 = 1.0) 2040369859732173201
+  owner HF after borrowing near the limit 1063308166141580721
+  owner HF after the rescue repay 3050383281768649550
+  rescuer paid (USDC units) 2100000
+
+[PASS] test_fork_selfRepayAndUnarmedRepayDoNotPay() (gas: 4085042)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 15.71ms (16.25ms CPU time)
+
+Ran 1 test suite in 660.33ms (15.71ms CPU time): 2 tests passed, 0 failed, 0 skipped (2 total tests)
