@@ -23,11 +23,16 @@ contract HandshakeReactive is AbstractReactive {
     uint256 public constant PAID_TOPIC_0 = uint256(keccak256("BountyPaid(uint256,address,uint256,uint8,bytes32)"));
     uint256 public constant REFUNDED_TOPIC_0 = uint256(keccak256("BountyRefunded(uint256,address,uint256,uint8)"));
     uint256 public constant ALLOWED_TOPIC_0 = uint256(keccak256("ClaimantAllowed(uint256,address)"));
+    uint256 public constant CONDITION2_TOPIC_0 =
+        uint256(keccak256("ProofCondition2(uint256,uint256,address,uint256,bool,uint256,uint256,uint8,uint256)"));
 
     uint64 internal constant CALLBACK_GAS = 400_000;
     uint256 internal constant MAX_EXPIRIES_PER_TICK = 16;
     uint256 internal constant MAX_PROOFS_PER_LOG = 8;
     uint256 internal constant RETRY_AFTER = 3 hours;
+    /// Guard bounties: the escrow may skip a proof ("not armed", "self repay") and the bounty must stay catchable, so the
+    /// in-flight hold is short. Each extra proof costs its sender a real repay of at least minValue.
+    uint256 internal constant GUARD_RETRY_AFTER = 5 minutes;
 
     struct Watch {
         uint256 deadline;
@@ -87,6 +92,9 @@ contract HandshakeReactive is AbstractReactive {
     mapping(bytes32 => uint256) public keyRefs; // open bounties per condition key; subscription lives while > 0
     mapping(uint256 => bool) public restricted; // mirrored from ClaimantAllowed
     mapping(uint256 => mapping(address => bool)) public allowed;
+    /// @notice Guard bounties (ProofCondition2): the pinned topic2 (the protected position's owner).
+    mapping(uint256 => bool) public pinned2;
+    mapping(uint256 => uint256) public topic2Of;
     /// @notice Measured cost of one idle Cron1000 tick and the tick period, for fundedUntil(). Set from on-chain data.
     uint256 public costPerTick;
     uint256 public secondsPerTick;
@@ -123,6 +131,7 @@ contract HandshakeReactive is AbstractReactive {
         SYSTEM.subscribe(chainId_, escrow_, PAID_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
         SYSTEM.subscribe(chainId_, escrow_, REFUNDED_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
         SYSTEM.subscribe(chainId_, escrow_, ALLOWED_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+        SYSTEM.subscribe(chainId_, escrow_, CONDITION2_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
         _setCron(true);
         emit EscrowLinked(chainId_, escrow_);
     }
@@ -199,6 +208,7 @@ contract HandshakeReactive is AbstractReactive {
             else if (log_.topic0 == CONDITION_TOPIC_0) _onCondition(log_);
             else if (log_.topic0 == PAID_TOPIC_0 || log_.topic0 == REFUNDED_TOPIC_0) _close(log_.topic1);
             else if (log_.topic0 == ALLOWED_TOPIC_0) _onAllowed(log_);
+            else if (log_.topic0 == CONDITION2_TOPIC_0) _onCondition2(log_);
             return;
         }
         _onProofCandidate(log_);
@@ -233,11 +243,34 @@ contract HandshakeReactive is AbstractReactive {
         ) = abi.decode(log_.data, (uint256, address, uint256, bool, uint256, uint8, uint256));
         if (conditions[id].chainId != 0) return; // duplicate delivery
         conditions[id] = Condition(chainId, emitter, topic0, matchTopic1, topic1, winnerTopic, minValue);
-        bytes32 key = _key(chainId, emitter, topic0, matchTopic1, topic1);
-        _byKey[key].push(id);
+        _addCondition(id);
+    }
+
+    function _onCondition2(LogRecord calldata log_) internal {
+        uint256 id = log_.topic1;
+        (
+            uint256 chainId,
+            address emitter,
+            uint256 topic0,
+            bool matchTopic1,
+            uint256 topic1,
+            uint256 topic2,
+            uint8 winnerTopic,
+            uint256 minValue
+        ) = abi.decode(log_.data, (uint256, address, uint256, bool, uint256, uint256, uint8, uint256));
+        if (conditions[id].chainId != 0) return; // duplicate delivery
+        conditions[id] = Condition(chainId, emitter, topic0, matchTopic1, topic1, winnerTopic, minValue);
+        pinned2[id] = true;
+        topic2Of[id] = topic2;
+        _addCondition(id);
+    }
+
+    function _addCondition(uint256 id_) internal {
+        bytes32 key = _keyOf(id_);
+        _byKey[key].push(id_);
         if (keyRefs[key]++ == 0) {
             ++liveKeys;
-            SYSTEM.subscribe(chainId, emitter, topic0, matchTopic1 ? topic1 : REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+            _subscription(id_, true);
         }
     }
 
@@ -258,17 +291,12 @@ contract HandshakeReactive is AbstractReactive {
             openIds.pop();
             delete _openIndex[id_];
         }
-        Condition storage c = conditions[id_];
-        if (c.chainId != 0) {
-            bytes32 key = _key(c.chainId, c.emitter, c.topic0, c.matchTopic1, c.topic1);
+        if (conditions[id_].chainId != 0) {
+            bytes32 key = _keyOf(id_);
             if (keyRefs[key] > 0 && --keyRefs[key] == 0) {
                 --liveKeys;
                 // a paused key is already unsubscribed; its pausedKeys entry is dropped lazily on the next tick
-                if (!rates[key].paused) {
-                    SYSTEM.unsubscribe(
-                        c.chainId, c.emitter, c.topic0, c.matchTopic1 ? c.topic1 : REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE
-                    );
-                }
+                if (!rates[key].paused) _subscription(id_, false);
                 delete rates[key];
                 delete _byKey[key];
             }
@@ -279,15 +307,21 @@ contract HandshakeReactive is AbstractReactive {
     // ------------------------------------------------------------------ proof bounties
 
     function _onProofCandidate(LogRecord calldata log_) internal {
-        // A log can match a pinned-topic1 subscription and a wildcard one; check both keys.
+        // A log can match a pinned-topic1 subscription and a wildcard one, each with or without a topic2 pin; check all keys.
         bytes32 pinned = _key(log_.chainId, log_.contractAddress, log_.topic0, true, log_.topic1);
         bytes32 wild = _key(log_.chainId, log_.contractAddress, log_.topic0, false, 0);
+        bytes32 pinned2Key = keccak256(abi.encode(pinned, log_.topic2));
+        bytes32 wild2Key = keccak256(abi.encode(wild, log_.topic2));
         // Count the billed log against every live key it could have come through (over-counting is the safe side),
         // and pause a key past its cap. The log itself is already paid for, so it is still evaluated below.
         if (keyRefs[pinned] != 0) _meter(pinned);
         if (keyRefs[wild] != 0) _meter(wild);
+        if (keyRefs[pinned2Key] != 0) _meter(pinned2Key);
+        if (keyRefs[wild2Key] != 0) _meter(wild2Key);
         _tryKey(log_, pinned);
         _tryKey(log_, wild);
+        _tryKey(log_, pinned2Key);
+        _tryKey(log_, wild2Key);
     }
 
     function _meter(bytes32 key_) internal {
@@ -299,10 +333,7 @@ contract HandshakeReactive is AbstractReactive {
         if (++r.count > maxEventsPerWindow && !r.paused) {
             r.paused = true;
             pausedKeys.push(key_);
-            Condition storage c = conditions[_byKey[key_][0]];
-            SYSTEM.unsubscribe(
-                c.chainId, c.emitter, c.topic0, c.matchTopic1 ? c.topic1 : REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE
-            );
+            _subscription(_byKey[key_][0], false);
             emit ProofThrottled(key_, uint256(r.windowStart) + eventWindow);
         }
     }
@@ -325,10 +356,7 @@ contract HandshakeReactive is AbstractReactive {
             r.paused = false;
             r.windowStart = uint64(block.timestamp);
             r.count = 0;
-            Condition storage c = conditions[_byKey[key][0]];
-            SYSTEM.subscribe(
-                c.chainId, c.emitter, c.topic0, c.matchTopic1 ? c.topic1 : REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE
-            );
+            _subscription(_byKey[key][0], true);
             emit ProofResumed(key);
         }
     }
@@ -341,7 +369,9 @@ contract HandshakeReactive is AbstractReactive {
             uint256 id = ids[i];
             Watch storage w = watches[id];
             if (!w.open || block.timestamp >= w.deadline) continue;
-            if (w.requestedAt != 0 && block.timestamp < w.requestedAt + RETRY_AFTER) continue; // one in flight
+            if (w.requestedAt != 0 && block.timestamp < w.requestedAt + (pinned2[id] ? GUARD_RETRY_AFTER : RETRY_AFTER)) {
+                continue; // one in flight
+            }
             Condition storage c = conditions[id];
             uint256 raw;
             if (c.winnerTopic <= 3) {
@@ -359,7 +389,8 @@ contract HandshakeReactive is AbstractReactive {
             }
             address winner = address(uint160(raw));
             if (winner == address(0)) continue;
-            if (restricted[id] && !allowed[id][winner]) {
+            if ((restricted[id] && !allowed[id][winner]) || (pinned2[id] && raw == topic2Of[id])) {
+                // not on the allowlist, or a guard's owner repaying their own debt: no callback, no destination gas
                 emit ProofIgnored(id, winner, log_.txHash);
                 continue;
             }
@@ -410,6 +441,21 @@ contract HandshakeReactive is AbstractReactive {
             SYSTEM.unsubscribe(block.chainid, CRON_SOURCE, CRON1000_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
         }
         emit CronSwitched(on_);
+    }
+
+    /// The subscription key of a bounty's condition; a guard's topic2 pin makes it a different key (and subscription).
+    function _keyOf(uint256 id_) internal view returns (bytes32 k) {
+        Condition storage c = conditions[id_];
+        k = _key(c.chainId, c.emitter, c.topic0, c.matchTopic1, c.topic1);
+        if (pinned2[id_]) k = keccak256(abi.encode(k, topic2Of[id_]));
+    }
+
+    function _subscription(uint256 id_, bool on_) internal {
+        Condition storage c = conditions[id_];
+        uint256 t1 = c.matchTopic1 ? c.topic1 : REACTIVE_IGNORE;
+        uint256 t2 = pinned2[id_] ? topic2Of[id_] : REACTIVE_IGNORE;
+        if (on_) SYSTEM.subscribe(c.chainId, c.emitter, c.topic0, t1, t2, REACTIVE_IGNORE);
+        else SYSTEM.unsubscribe(c.chainId, c.emitter, c.topic0, t1, t2, REACTIVE_IGNORE);
     }
 
     function _key(uint256 chainId_, address emitter_, uint256 topic0_, bool pinned_, uint256 topic1_)

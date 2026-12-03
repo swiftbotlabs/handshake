@@ -35,6 +35,14 @@ contract BountyVault {
     }
 }
 
+/// @notice The one Aave v3 Pool read the guard needs (health factor, 1e18 = 1.0). Any pool with this view works.
+interface IHealthFactorPool {
+    function getUserAccountData(address user)
+        external
+        view
+        returns (uint256 totalCollateralBase, uint256 totalDebtBase, uint256 availableBorrowsBase, uint256 currentLiquidationThreshold, uint256 ltv, uint256 healthFactor);
+}
+
 /// @title HandshakeEscrow
 /// @notice Bounties that settle themselves. Funds sit here; the paired reactive contract on Reactive Network
 ///         (a) pays a PROOF bounty the moment the chain shows the work was done (a matching event on any watched chain),
@@ -81,6 +89,8 @@ contract HandshakeEscrow is AbstractCallback {
     error WrongFee(uint256 sent, uint256 required);
     error TokenTransferFailed();
     error NotProof();
+    error NotGuard();
+    error HealthyPosition(uint256 healthFactor, uint256 maxHealthFactor);
 
     event BountyPosted(
         uint256 indexed id,
@@ -116,6 +126,23 @@ contract HandshakeEscrow is AbstractCallback {
     ///         pay. A bot that copies the claimant's job tx gets itself named in the log, so it is ignored (by the reactive
     ///         contract, which mirrors this event, and again here). Emitted before ProofCondition when posted together.
     event ClaimantAllowed(uint256 indexed id, address indexed claimant);
+    /// @notice A GUARD bounty's condition: like ProofCondition, plus a pinned topic2 (the protected position's owner, e.g. Aave's
+    ///         Repay.onBehalfOf). One event carries the whole condition, so the watcher can never subscribe without the pin.
+    event ProofCondition2(
+        uint256 indexed id,
+        uint256 chainId,
+        address emitter,
+        uint256 topic0,
+        bool matchTopic1,
+        uint256 topic1,
+        uint256 topic2,
+        uint8 winnerTopic,
+        uint256 minValue
+    );
+    /// @notice A guard bounty: pays whoever repays `user`'s debt on `pool`; with maxHealthFactor != 0, only after someone has
+    ///         armed it while the position's health factor was below maxHealthFactor (read on this chain by arm()).
+    event GuardSet(uint256 indexed id, address indexed pool, address indexed user, uint256 maxHealthFactor);
+    event GuardArmed(uint256 indexed id, uint256 healthFactor, uint256 armedUntil);
 
     uint8 internal constant VIA_ISSUER = 0;
     uint8 internal constant VIA_REACTIVE = 1;
@@ -146,6 +173,18 @@ contract HandshakeEscrow is AbstractCallback {
     /// @notice PROOF bounties with an allowlist: only proofs naming an allowed address pay (see ClaimantAllowed).
     mapping(uint256 => bool) public restricted;
     mapping(uint256 => mapping(address => bool)) public allowed;
+
+    /// @notice GUARD bounties (postGuardToken): the protected position. pool = 0 means no health-factor gate.
+    struct Guard {
+        address pool;
+        address user;
+        uint256 maxHealthFactor;
+        uint256 armedAt;
+    }
+
+    mapping(uint256 => Guard) public guards;
+    /// @notice How long an arm() stays valid: a repay proof settles only within this window after the health factor was seen low.
+    uint256 public constant ARM_WINDOW = 1 hours;
 
     constructor(
         IPayable callbackProxy_,
@@ -269,6 +308,50 @@ contract HandshakeEscrow is AbstractCallback {
         id = _postToken(Kind.Proof, title_, deadline_, token_, amount_);
         _allow(id, claimants_);
         _setCondition(id, c_);
+    }
+
+    /// @notice A standing GUARD bounty on your own lending position: pay `amount_` of `token_` to whoever repays at least
+    ///         `c_.minValue` of `user_`'s debt (the proof event's topic2 must equal `user_`, e.g. Aave v3 Repay.onBehalfOf).
+    ///         With `pool_` set, the repay pays only if someone called arm() (health factor below `maxHealthFactor_`, read
+    ///         on this chain) at most ARM_WINDOW before the payout. The position owner repaying their own debt never pays.
+    ///         c_ must pin topic1 (the reserve, so minValue has a unit) and name the winner elsewhere than topic1/topic2.
+    function postGuardToken(
+        string calldata title_,
+        uint256 deadline_,
+        Condition calldata c_,
+        address token_,
+        uint256 amount_,
+        address user_,
+        address pool_,
+        uint256 maxHealthFactor_
+    ) external payable returns (uint256 id) {
+        _checkCondition(c_);
+        if (user_ == address(0) || !c_.matchTopic1 || c_.winnerTopic == 2) revert BadCondition();
+        if (pool_ == address(0)) {
+            if (maxHealthFactor_ != 0) revert BadCondition();
+        } else if (maxHealthFactor_ == 0 || pool_.code.length == 0 || c_.chainId != block.chainid || c_.emitter != pool_) {
+            revert BadCondition(); // the health factor is read from the same pool whose event is the proof
+        }
+        id = _postToken(Kind.Proof, title_, deadline_, token_, amount_);
+        guards[id] = Guard({ pool: pool_, user: user_, maxHealthFactor: maxHealthFactor_, armedAt: 0 });
+        emit GuardSet(id, pool_, user_, maxHealthFactor_);
+        conditions[id] = c_;
+        emit ProofCondition2(
+            id, c_.chainId, c_.emitter, c_.topic0, c_.matchTopic1, c_.topic1, uint256(uint160(user_)), c_.winnerTopic, c_.minValue
+        );
+    }
+
+    /// @notice Anyone may arm an open guard bounty while the protected position's health factor is below the issuer's line.
+    ///         A rescuer calls this, then repays; the payout callback a few seconds later checks the arm is fresh.
+    function arm(uint256 id_) external returns (uint256 hf) {
+        Guard storage g = guards[id_];
+        if (g.pool == address(0)) revert NotGuard();
+        Bounty storage b = bounties[id_];
+        if (b.status != Status.Open || block.timestamp >= b.deadline) revert NotOpen(id_, b.status);
+        (,,,,, hf) = IHealthFactorPool(g.pool).getUserAccountData(g.user);
+        if (hf >= g.maxHealthFactor) revert HealthyPosition(hf, g.maxHealthFactor);
+        g.armedAt = block.timestamp;
+        emit GuardArmed(id_, hf, block.timestamp + ARM_WINDOW);
     }
 
     function _postToken(Kind kind_, string calldata title_, uint256 deadline_, address token_, uint256 amount_)
@@ -397,6 +480,17 @@ contract HandshakeEscrow is AbstractCallback {
             // Front-run or wrong claimant: the bounty stays open for an allowed claimant's proof.
             emit CallbackSkipped(id_, "claimant not allowed");
             return;
+        }
+        Guard storage g = guards[id_];
+        if (g.user != address(0)) {
+            if (winner_ == g.user) {
+                emit CallbackSkipped(id_, "self repay"); // repaying your own debt never pays your own bounty
+                return;
+            }
+            if (g.pool != address(0) && (g.armedAt == 0 || block.timestamp > g.armedAt + ARM_WINDOW)) {
+                emit CallbackSkipped(id_, "not armed"); // health factor not seen below the line in the last ARM_WINDOW
+                return;
+            }
         }
         _payWinner(id_, b, winner_, VIA_REACTIVE, proofTx_);
     }
