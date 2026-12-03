@@ -14,7 +14,7 @@
 #   script/aave_guard_run.sh arm    [--send]   second wallet: arm the guard (reverts unless HF < MAX_HF; the script checks first)
 #   script/aave_guard_run.sh repay  [--send]   second wallet: repay REPAY_UNITS of the operator's USDC debt, then wait for the payout
 #   script/aave_guard_run.sh status            read-only readback of both chains
-#   script/aave_guard_run.sh unwind [--send]   operator: repay the rest of the debt, withdraw the WETH (cancel an open guard first)
+#   script/aave_guard_run.sh unwind [--send]   operator: repay the rest of the debt, withdraw the WETH (an open guard just refunds at its deadline)
 #   script/aave_guard_run.sh cancel [--send]   operator: cancel the open guard (refund now instead of at the deadline)
 # Keys (only with --send): operator HS_MAIN_KEY (else /home/agent/agent/secrets/handshake_mainnet.env, as mainnet_run.sh);
 # second wallet HS_REPAYER_KEY (else /home/agent/agent/secrets/handshake_repayer.env). Keys are never printed.
@@ -126,8 +126,11 @@ deploy_cmd() { # deploy_cmd <label> <chain> <assumed-gas> <contract> [ctor args.
   printf '%s [%s] forge create %s on %s, value %s wei, ctor %s | gas ~%s (rehearsal) | fee %s\n' "$([ $SEND = 1 ] && echo SEND || echo DRY)" "$label" "$what" \
     "$([ $chain = rn ] && echo 'Reactive mainnet' || echo Base)" "$v" "${*:-none}" "$assumed" "$(python3 -I -c "import sys;print(int(sys.argv[1])/1e18)" $cost)"
   if [ $SEND = 1 ]; then
-    local a; a=$(forge create --broadcast --rpc-url $rpc --private-key "$HS_MAIN_KEY" --value "$v" "${extra[@]}" "$what" ${1:+--constructor-args "$@"} 2>&1 | awk '/Deployed to:/{print $3}')
+    local o a h g; o=$(forge create --broadcast --rpc-url $rpc --private-key "$HS_MAIN_KEY" --value "$v" "${extra[@]}" "$what" ${1:+--constructor-args "$@"} 2>&1) || true
+    a=$(awk '/Deployed to:/{print $3}' <<<"$o"); h=$(awk '/Transaction hash:/{print $3}' <<<"$o")
     isaddr "$a" || { echo "STOP: [$label] deploy failed (no address); nothing saved"; exit 3; }
+    g=$(cast receipt --rpc-url $rpc "$h" gasUsed 2>/dev/null | num || echo "?")
+    note "[$label] $h (gas used $g) -> $a"
     DEPLOYED=$a
   else DEPLOYED=0x00000000000000000000000000000000000000d1; fi
 }
@@ -165,8 +168,8 @@ deploy)
   loadowner
   echo "operator $OWNER: $(cast balance --ether --rpc-url $RN $OWNER) REACT on Reactive mainnet, $(cast balance --ether --rpc-url $BASE $OWNER) ETH on Base"
   RX=$(get reactive); ESC=$(get escrow)
-  if ! isaddr "$RX"; then V=$RX_FUND deploy_cmd "reactive" rn 3300000 src/HandshakeReactive.sol:HandshakeReactive; RX=$DEPLOYED; [ $SEND = 1 ] && save reactive "$RX"; else echo "reuse reactive $RX"; fi
-  if ! isaddr "$ESC"; then V=$GAS_FLOOR deploy_cmd "escrow" base 3600000 src/HandshakeEscrow.sol:HandshakeEscrow $PROXY $RX 1 $POST_FEE 0x0000000000000000000000000000000000000000 $GAS_FLOOR; ESC=$DEPLOYED; [ $SEND = 1 ] && save escrow "$ESC"; else echo "reuse escrow $ESC"; fi
+  if ! isaddr "$RX"; then V=$RX_FUND deploy_cmd "deploy reactive" rn 2800000 src/HandshakeReactive.sol:HandshakeReactive; RX=$DEPLOYED; [ $SEND = 1 ] && save reactive "$RX"; else echo "reuse reactive $RX"; fi
+  if ! isaddr "$ESC"; then V=$GAS_FLOOR deploy_cmd "deploy escrow" base 3500000 src/HandshakeEscrow.sol:HandshakeEscrow $PROXY $RX 1 $POST_FEE 0x0000000000000000000000000000000000000000 $GAS_FLOOR; ESC=$DEPLOYED; [ $SEND = 1 ] && save escrow "$ESC"; else echo "reuse escrow $ESC"; fi
   if [ $SEND = 0 ] || [ "$(cast call --rpc-url $RN $RX 'escrow()(address)')" = 0x0000000000000000000000000000000000000000 ]; then
     tx linkEscrow rn $OWNER HS_MAIN_KEY 900000 $RX 'linkEscrow(uint256,address)' 8453 $ESC
     tx setBurnRate rn $OWNER HS_MAIN_KEY 60000 $RX 'setBurnRate(uint256,uint256,uint256)' 21600000000000000 1053 23100000000000000

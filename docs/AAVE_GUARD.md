@@ -109,14 +109,18 @@ The setup is done once and can serve many guards and other bounties. Base gas is
 
 | Item | Who | Amount |
 |---|---|---|
-| Deploy the reactive contract | owner, once | ~3.3M gas = ~0.33 REACT (~$0.0006) |
+| Deploy the reactive contract | owner, once | 2.70M gas at 100 gwei = 0.27 REACT (~$0.0005) |
 | REACT float sent with it | owner, once | 20 REACT (~$0.034 at $0.0017): about 15 days at the measured idle rate |
-| Deploy the escrow + gas float | owner, once | ~0.0002 ETH float + escrow deploy gas (see the rehearsal table) |
+| Deploy the escrow + gas float | owner, once | 3.45M gas (~$0.03) + 0.0002 ETH float (~$0.32, it pays the callbacks) |
 | Watching, per day | the REACT float | **~1.26 REACT/day** measured on the live watcher 1-3 Dec (cron ticks; this guard's pinned subscription bills only real rescues): **~$0.002/day** |
-| Post a guard | owner | approve + `postGuardToken` gas + 0.00002 ETH posting fee + the bounty (refunded if unused) |
-| Arm | rescuer | ~183k gas (Aave's `getUserAccountData` loops over reserves) |
-| Repay | rescuer | ~158k gas + the repaid USDC, handed back with the tip |
-| Payout callback | the escrow float | one `settleProof` (see the rehearsal table) |
+| Link + burn rate + event cap | owner, once | 239k gas on Reactive = ~0.024 REACT |
+| Post a guard | owner | approve 55k + `postGuardToken` 528k gas (~$0.006 together) + 0.00002 ETH posting fee (~$0.03) + the bounty (refunded if unused) |
+| Arm | rescuer | 183k gas, ~$0.002 (Aave's `getUserAccountData` loops over reserves) |
+| Repay | rescuer | approve 55k + repay 158k gas, ~$0.002, plus the repaid USDC, which comes back with the tip |
+| Payout callback | the escrow float | `settleProof` 93k gas, ~$0.001 |
+
+Gas figures are measured on the fork rehearsal and priced at Base's live gas price (0.006 gwei, ETH $1,616 from Aave's
+oracle, 2026-12-03). Base's L1 data fee is not included because anvil does not charge it. It adds cents at most.
 
 The worst case (every proof subscription at its event cap, all day) is what `fundedUntil()` budgets for, and what the `post`
 step's runway check enforces: with the cap at 3/hour it is about 4 REACT/day.
