@@ -78,3 +78,14 @@
 - 2026-12-03T23:55:29Z AAVE-GUARD [approve USDC] 0x3120fd72c0ee5054a87ebc30ddc36cf1670362982266dbab23d34fa46c07cfb5 (gas used 55437)
 - 2026-12-03T23:55:33Z AAVE-GUARD [postGuardToken] 0x1f11ef2f04d12e4ca2498d12bb38cbb45ed03afae1521cf0775953b7abac58b3 (gas used 510966)
 - 2026-12-03T23:55:35Z AAVE-GUARD guard #2 posted: 612000 USDC units for a repay >= 600000 of 0xb1B705981CDFfA4C3F5611A0F08318906A5D2Cc2's USDC debt, line HF 1250000000000000000, deadline 2026-12-08T21:55:11Z
+- 2026-12-04T02:11:18Z AAVE-GUARD [approve USDC] 0x44f8bba5a95d7b0ce3029d1aaf9f135458e09469f3aa2fe26d9d695b10ef5787 (gas used 55437)
+- 2026-12-04T02:11:24Z AAVE-GUARD [postGuardToken] 0x9c01b11a943699a7d1a0a057474d6b29f50e9d8ba4d492f525719d6fbe0f7afc (gas used 476766)
+- 2026-12-04T02:11:25Z AAVE-GUARD guard #3 posted: 660000 USDC units for a repay >= 600000 of 0xb1B705981CDFfA4C3F5611A0F08318906A5D2Cc2's USDC debt, line HF 1250000000000000000, deadline 2026-12-07T04:11:00Z
+
+## Tip farming refused, Base mainnet (4 Dec 2026, UTC)
+A second wallet repays 0.60 USDC of 0xb1B7's debt while its health factor (1.37) is above the 1.25 line. `arm()` reverts for it (static calls, nothing sent).
+- 14:14:01 repay on behalf, healthy: [0xcec5bc50…](https://basescan.org/tx/0xcec5bc50c9744ee09204c8f5e17081076e817cc847b04bf98b2e49724e31ed23) (HF 1.37 -> 2.74)
+- 14:14:02 (+1 s) CallbackSkipped(2, "not armed"): [0xa1732ce5…](https://basescan.org/tx/0xa1732ce598c876fae12c5f8ef65fcee1f66544182b1cc200d82b154981e80089)
+- 14:14:03 (+2 s) CallbackSkipped(3, "not armed"): [0xdd1ad9ab…](https://basescan.org/tx/0xdd1ad9abaa9c5a5d7258e0821d2c066ed7331a20d5291020d7f4dbc1e922addc)
+- BountyPaid on the escrow from the repay block 66016329 to 66016807: none. Guards #2 and #3 stay open (status 1, armedAt 0).
+- 14:16:55 re-borrow 0.60 USDC: [0x64c8ead2…](https://basescan.org/tx/0x64c8ead236b8e786dc34133f217979c4d4e5b49f19509b1777b6308d23e1745c) (HF back to 1.37)
