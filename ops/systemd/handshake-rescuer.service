@@ -14,8 +14,7 @@ Type=simple
 WorkingDirectory=/data/reactive-omni/handshake
 Environment=MODE=send
 Environment=INTERVAL=60
-# our own instance protects our own position, so it accepts up to $0.05 of gas over the tip (third-party rescuers keep the default gate)
-Environment=MIN_PROFIT_USD=-0.05
+Environment=MIN_PROFIT_USD=0.001
 Environment=MAX_FAILS=5
 Environment=LOG_DIR=/data/reactive-omni/rescuer-log
 Environment=PATH=/home/agent/.local/bin:/home/agent/.foundry/bin:/usr/local/bin:/usr/bin:/bin
