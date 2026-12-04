@@ -1,7 +1,9 @@
-// Handshake Guard view: server-side snapshot. Runs only for /handshake/guard/ (wrangler run_worker_first); every other path of the
-// apps site is served by the static assets without touching this code. Reads the same public RPCs as the page, at most once per 30 s per
-// isolate, and writes the health factor, guards and watcher runway into the HTML, so they show at first paint (and without JavaScript).
-// Fails open: any error, a slow RPC (over 2.5 s) or an unexpected reply serves the static page unchanged. Read-only: no keys, no writes.
+// Handshake Guard view: server-side snapshot. Runs only for /handshake/guard/ and /handshake/guard/snap.json (wrangler run_worker_first);
+// every other path of the apps site is served by the static assets without touching this code.
+// A Durable Object (GuardSnap) reads the same public RPCs as the page once a minute on its own alarm, with a generous time budget, and keeps
+// the rendered values in its storage. A page request only reads that stored snapshot (one call, no RPC on the request path) and writes the
+// health factor, guards and watcher runway into the HTML, so they show at first paint (and without JavaScript). Fails open: no snapshot,
+// one older than 10 minutes, or any error serves the static page unchanged. Read-only: no keys, no writes to any chain.
 const CFG = {
   owner: '0xb1B705981CDFfA4C3F5611A0F08318906A5D2Cc2',
   escrow: '0x011aD6cB25774b5Ae2613E2CAc6D7E78Ca47b6D9',
@@ -11,21 +13,21 @@ const CFG = {
   base: ['https://mainnet.base.org', 'https://base-rpc.publicnode.com'],
   rn: ['https://mainnet-rpc.rnk.dev/'],
   usdc: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913',
-  maxIds: 50, ttlMs: 30000, budgetMs: 2500,
+  maxIds: 50, everyMs: 60000, budgetMs: 25000, maxAgeMs: 10 * 60000, pageWaitMs: 1500,
 };
 const SEL = { nextId: '0x61b8ce8c', guards: '0xc74fc077', bounties: '0xdc2f8744', tokenOf: '0xea78803f', account: '0xbf92857c',
   fundedUntil: '0xcb4e0cba', price: '0xb3596f07', provider: '0x0542975c', oracle: '0xfca513a8' };
 const STATUS = ['none', 'open', 'paid', 'refunded'];
 const HEX = /^0x[0-9a-fA-F]*$/;
-const PAGES = new Set(['/handshake/guard/', '/handshake/guard/index.html']);
+const PAGES = new Set(['/handshake/guard/', '/handshake/guard/index.html']); const STATUS_PATH = '/handshake/guard/snap.json';
 
-let SNAP = null, SNAP_AT = 0, INFLIGHT = null, INF_AT = 0, FAIL_AT = 0;
 
 async function rpcBatch(urls, reqs, signal) {
   let last = new Error('no endpoint');
   for (const u of urls) {
     try {
-      const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, signal,
+      const sig = AbortSignal.any && AbortSignal.timeout ? AbortSignal.any([signal, AbortSignal.timeout(7000)]) : signal;   // one slow host must not eat the whole budget
+      const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: sig,
         body: JSON.stringify(reqs.map((q, i) => ({ jsonrpc: '2.0', id: i + 1, method: q[0], params: q[1] }))) });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       if (Number(r.headers.get('content-length') || 0) > 1e6) throw new Error('too large');
@@ -78,23 +80,6 @@ async function readChain(signal) {
   return { at: now, coll: acct[0], debt: acct[1], hf: acct[5], price: words(r2[0])[0], guards, watcher: await watcher };
 }
 
-async function snapshot() {
-  if (SNAP && Date.now() - SNAP_AT < CFG.ttlMs) return SNAP;
-  const recent = () => (SNAP && Date.now() - SNAP_AT < 10 * 60000 ? SNAP : null);   // a recent older read beats nothing
-  if (Date.now() - FAIL_AT < CFG.ttlMs) return recent();                             // back off 30 s after a failed read
-  // a read started by a visitor who then left can be cancelled with its request and never settle: expire it
-  if (!INFLIGHT || Date.now() - INF_AT > CFG.budgetMs + 1000) {
-    INF_AT = Date.now();
-    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), CFG.budgetMs);
-    const p = readChain(ctl.signal).then((s) => { SNAP = s; SNAP_AT = Date.now(); return s; },
-      (e) => { FAIL_AT = Date.now(); throw e; }).finally(() => { clearTimeout(tm); if (INFLIGHT === p) INFLIGHT = null; });
-    INFLIGHT = p;
-  }
-  // bounded in this request's own context, so this visitor never waits past the budget
-  const s = await Promise.race([INFLIGHT.catch(() => null), new Promise((r) => setTimeout(() => r(null), CFG.budgetMs + 300))]);
-  return s || recent();
-}
-
 // ---------- formatting (same rules as guard.js) ----------
 const esc = (s) => String(s).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = (n) => String(n).padStart(2, '0');
@@ -145,17 +130,57 @@ class Text { constructor(t) { this.t = t; } element(e) { e.setInnerContent(this.
 class Html { constructor(h) { this.h = h; } element(e) { e.setInnerContent(this.h, { html: true }); } }
 class Show { element(e) { const c = (e.getAttribute('class') || '').split(/\s+/).filter((x) => x && x !== 'js-only'); e.setAttribute('class', c.join(' ')); } }
 
+// ---------- the Durable Object: one snapshot for the whole site, refreshed on its own alarm ----------
+export class GuardSnap {
+  constructor(state) { this.state = state; }
+  async ensureAlarm() { if ((await this.state.storage.getAlarm()) == null) await this.state.storage.setAlarm(Date.now() + 1000); }
+  async fetch() {
+    await this.ensureAlarm();   // the first page view starts the loop; after that the alarm keeps itself going
+    const [snap, st] = await Promise.all([this.state.storage.get('snap'), this.state.storage.get('status')]);
+    return new Response(JSON.stringify({ snap: snap || null, status: st || null }), { headers: { 'content-type': 'application/json' } });
+  }
+  async alarm() {
+    const t0 = Date.now(); const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), CFG.budgetMs);
+    try {
+      const s = await readChain(ctl.signal);
+      const v = view(s);
+      await this.state.storage.put('snap', { at: s.at, read_at: Date.now(), v });
+      await this.state.storage.put('status', { ok: true, at: new Date().toISOString(), ms: Date.now() - t0, watcher: !!v.wBal });
+    } catch (e) {
+      await this.state.storage.put('status', { ok: false, at: new Date().toISOString(), ms: Date.now() - t0, error: String((e && e.message) || e).slice(0, 120) });
+    } finally {
+      clearTimeout(tm);
+      await this.state.storage.setAlarm(Date.now() + CFG.everyMs);
+    }
+  }
+}
+
+async function stored(env) {
+  const stub = env.GUARD_SNAP.get(env.GUARD_SNAP.idFromName('guard-view'));
+  const r = await Promise.race([stub.fetch('https://guard-snap/read'), new Promise((res) => setTimeout(() => res(null), CFG.pageWaitMs))]);
+  if (!r || !r.ok) return null;
+  return r.json();
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === STATUS_PATH && request.method === 'GET') {
+      // public status of the snapshot loop (times, ok/error text from our own code; no secrets): used for the read-backs
+      let d = null; try { d = await stored(env); } catch { d = null; }
+      const snap = d && d.snap;
+      const body = { snapshot_block_time: snap ? new Date(snap.at * 1000).toISOString() : null, read_at: snap ? new Date(snap.read_at).toISOString() : null,
+        age_s: snap ? Math.round((Date.now() - snap.read_at) / 1000) : null, hf: snap ? snap.v.hfv : null, last_run: d && d.status };
+      return new Response(JSON.stringify(body, null, 1) + '\n', { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+    }
     const asset = await env.ASSETS.fetch(request);
     if (!PAGES.has(url.pathname) || request.method !== 'GET' || asset.status !== 200 || !(asset.headers.get('content-type') || '').includes('text/html')) return asset;
-    let s = null; try { s = await snapshot(); } catch { s = null; }
-    if (!s) return asset;
-    let v; try { v = view(s); } catch { return asset; }
-    const when = new Date(s.at * 1000).toISOString().slice(11, 19);
+    let snap = null; try { const d = await stored(env); snap = d && d.snap; } catch { snap = null; }
+    if (!snap || !snap.v || Date.now() - snap.read_at > CFG.maxAgeMs) return asset;
+    const v = snap.v;
+    const when = new Date(snap.at * 1000).toISOString().slice(11, 19);
     let rw = new HTMLRewriter()
-      .on('main', { element(e) { e.setAttribute('data-snap', String(s.at)); } })
+      .on('main', { element(e) { e.setAttribute('data-snap', String(snap.at)); } })
       .on('#upd', new Text(`Server snapshot of block time ${when} UTC · reading the chain live…`))
       .on('#hfv', new Text(v.hfv)).on('#sColl', new Text(v.sColl)).on('#sDebt', new Text(v.sDebt)).on('#sLine', new Text(v.sLine)).on('#sDrop', new Text(v.sDrop))
       .on('#verdict', { element(e) { e.setAttribute('class', v.verdictCls); e.setInnerContent(v.verdict); } })
