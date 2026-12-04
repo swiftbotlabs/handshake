@@ -135,13 +135,17 @@ async function refresh() {
     S.lastOk = new Date();
   } catch (e) {
     errs++;
-    const msg = 'Could not read Base (' + e.message + ').' + (S.lastOk ? ' Values below are from ' + S.lastOk.toISOString().slice(11, 19) + ' UTC.' : '') + ' Retrying in 30 s.';
+    const snap = Number(document.querySelector('main').dataset.snap || 0);
+    const msg = 'Could not read Base (' + e.message + ').' + (S.lastOk ? ' Values below are from ' + S.lastOk.toISOString().slice(11, 19) + ' UTC.'
+      : snap ? ' Values below are the server snapshot of ' + new Date(snap * 1000).toISOString().slice(11, 19) + ' UTC.' : '') + ' Retrying in 30 s.';
     showErr('posErr', msg); showErr('gErr', msg);
   } finally {
     await watcher;
     S.busy = false; S.next = Date.now() + CFG.refreshMs;
     $('dot').className = 'dot ' + (errs ? 'err' : 'live');
-    $('upd').textContent = S.lastOk ? `${errs ? 'Partly updated' : 'Live'} · updated ${S.lastOk.toISOString().slice(11, 19)} UTC` : 'Could not reach the RPCs yet';
+    const snap = Number(document.querySelector('main').dataset.snap || 0);   // set by the server-side snapshot (ops/apps-worker)
+    $('upd').textContent = S.lastOk ? `${errs ? 'Partly updated' : 'Live'} · updated ${S.lastOk.toISOString().slice(11, 19)} UTC`
+      : snap ? `Showing the server snapshot of ${new Date(snap * 1000).toISOString().slice(11, 19)} UTC; the RPCs did not answer your browser yet` : 'Could not reach the RPCs yet';
   }
 }
 
