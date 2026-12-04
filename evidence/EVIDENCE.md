@@ -25,19 +25,21 @@ python3 -I -u script/triples.py      # rebuild this page, triples.csv and totals
 
 ## Test coverage of the contracts (`script/coverage.sh`, `forge coverage` over src/)
 
-91 tests passed, 0 failed, 1 skipped (92 total tests).
+116 tests passed, 0 failed, 3 skipped (119 total tests).
 
-| File                      | % Lines           | % Statements      | % Branches       | % Funcs         |
+| File                      | % Lines           | % Statements     | % Branches       | % Funcs         |
 |---|---|---|---|---|
-| src/HandshakeEscrow.sol   | 100.00% (188/188) | 99.59% (240/241)  | 98.08% (51/52)   | 100.00% (30/30) |
-| src/HandshakeReactive.sol | 100.00% (142/142) | 100.00% (183/183) | 100.00% (47/47)  | 100.00% (20/20) |
-| src/demo/KeeperJobs.sol   | 100.00% (4/4)     | 100.00% (3/3)     | 100.00% (2/2)    | 100.00% (1/1)   |
-| Total                     | 100.00% (334/334) | 99.77% (426/427)  | 99.01% (100/101) | 100.00% (51/51) |
+| src/HandshakeEscrow.sol   | 100.00% (217/217) | 99.65% (285/286) | 98.41% (62/63)   | 100.00% (32/32) |
+| src/HandshakeReactive.sol | 100.00% (218/218) | 99.29% (278/280) | 97.10% (67/69)   | 100.00% (29/29) |
+| src/demo/KeeperJobs.sol   | 100.00% (4/4)     | 100.00% (3/3)    | 100.00% (2/2)    | 100.00% (1/1)   |
+| Total                     | 100.00% (439/439) | 99.47% (566/569) | 97.76% (131/134) | 100.00% (62/62) |
 
 Not reached by any test:
 
-- `branch src/HandshakeEscrow.sol:328  if (!ok) revert TransferFailed();`
-  (the vault is a fixed contract that always accepts ETH from the escrow, so this revert cannot be triggered without changing deployed code)
+- `branch src/HandshakeEscrow.sol:411  if (!ok) revert TransferFailed();`
+- `branch src/HandshakeReactive.sol:261  if (conditions[id].chainId != 0) return; // duplicate delivery`
+- `branch src/HandshakeReactive.sol:320  if (keyRefs[wild2Key] != 0) _meter(wild2Key);`
+  (the vault transfer cannot fail: the vault always accepts ETH from the escrow; a duplicate `ProofCondition2` delivery; a wildcard guard key, which `postGuardToken` cannot create because it requires a pinned topic1)
 
 ## v1 (escrow on Base Sepolia)
 

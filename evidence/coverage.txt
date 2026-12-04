@@ -1,8 +1,10 @@
-forge coverage --report summary (forge Version: 1.8.5), 2026-11-25T13:54:41Z
-Ran 13 test suites in 1.94s (3.79s CPU time): 101 tests passed, 0 failed, 1 skipped (102 total tests)
-| File                      | % Lines           | % Statements      | % Branches       | % Funcs         |
-| src/HandshakeEscrow.sol   | 100.00% (188/188) | 99.59% (240/241)  | 98.08% (51/52)   | 100.00% (30/30) |
-| src/HandshakeReactive.sol | 100.00% (195/195) | 100.00% (251/251) | 100.00% (63/63)  | 100.00% (25/25) |
-| src/demo/KeeperJobs.sol   | 100.00% (4/4)     | 100.00% (3/3)     | 100.00% (2/2)    | 100.00% (1/1)   |
-| Total                     | 100.00% (387/387) | 99.80% (494/495)  | 99.15% (116/117) | 100.00% (56/56) |
-MISS branch src/HandshakeEscrow.sol:328  if (!ok) revert TransferFailed();
+forge coverage --report summary (forge Version: 1.8.5), 2026-12-04T00:31:39Z
+Ran 16 test suites in 2.09s (4.35s CPU time): 116 tests passed, 0 failed, 3 skipped (119 total tests)
+| File                      | % Lines           | % Statements     | % Branches       | % Funcs         |
+| src/HandshakeEscrow.sol   | 100.00% (217/217) | 99.65% (285/286) | 98.41% (62/63)   | 100.00% (32/32) |
+| src/HandshakeReactive.sol | 100.00% (218/218) | 99.29% (278/280) | 97.10% (67/69)   | 100.00% (29/29) |
+| src/demo/KeeperJobs.sol   | 100.00% (4/4)     | 100.00% (3/3)    | 100.00% (2/2)    | 100.00% (1/1)   |
+| Total                     | 100.00% (439/439) | 99.47% (566/569) | 97.76% (131/134) | 100.00% (62/62) |
+MISS branch src/HandshakeEscrow.sol:411  if (!ok) revert TransferFailed();
+MISS branch src/HandshakeReactive.sol:261  if (conditions[id].chainId != 0) return; // duplicate delivery
+MISS branch src/HandshakeReactive.sol:320  if (keyRefs[wild2Key] != 0) _meter(wild2Key);

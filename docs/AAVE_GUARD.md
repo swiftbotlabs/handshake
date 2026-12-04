@@ -131,6 +131,13 @@ step's runway check enforces: with the cap at 3/hour it is about 4 REACT/day.
   `ProofCondition2`) and costs a rescuer only gas, but no rescuer market exists yet. **Nothing here proves that third parties
   will respond.** The owner, or anyone they trust, can always be the rescuer from a second wallet, still without a bot that
   holds the owner's key.
+  A ready rescuer exists: `script/rescuer.sh` (anyone, their own key; dry run by default) reads every open guard, checks the
+  owner's HF against the line and the profit after gas, then arms, repays and waits for `BountyPaid`. Rehearsed end to end
+  on a Base fork with an outside wallet: `evidence/rescuer-rehearsal.md`.
+- **Size the tip above gas.** A rescue (arm + approve + repay) is ~430k gas. At Base's ~0.015 gwei that is ~$0.01, so the
+  demo's 0.02 USDC tip on a 1 USDC repay leaves a rescuer under one cent, and at 1 gwei it loses money (the rescuer script
+  then skips it). Real guards repay hundreds of USDC, where a 2% tip is dollars (`evidence/eth-drop-replay.md`: 6.66 and
+  9.39 USDC).
 - **Capital sits in escrow.** The bounty holds repay-size USDC plus the tip until it is used or refunded. That money is a
   standby repayment: it buys you the option to stay leveraged until the line is crossed, instead of repaying now.
 - **One debt asset per guard.** The guard pays for repays in the reserve it pins (USDC here). Debts in other assets need their
