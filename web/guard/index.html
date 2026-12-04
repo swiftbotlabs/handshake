@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://mainnet.base.org https://base-rpc.publicnode.com https://mainnet-rpc.rnk.dev; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Handshake Guard: my Aave position, live</title>
+<meta name="description" content="Live, read-only view of a Handshake Aave guard on Base mainnet: health factor, guard bounties, the Reactive watcher's runway and the rescuer log.">
+<style>
+:root{--bg:#F4F2EC;--ink:#15171A;--muted:#5E636B;--line:#DAD6CC;--card:#fff;--accent:#E0572B;--green:#0E8A55;--green2:#DCF0E4;--warn:#B3261E;--r:16px;
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,Menlo,Consolas,monospace}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font)}
+main{max-width:880px;margin:0 auto;padding:20px 16px 64px}
+nav.tabs{display:flex;gap:6px;margin:0 0 18px;flex-wrap:wrap}
+nav.tabs a{padding:8px 14px;border-radius:999px;border:1.5px solid var(--line);background:#fff;text-decoration:none;font-weight:600;font-size:15px}
+nav.tabs a[aria-current=page]{border-color:var(--accent);box-shadow:0 0 0 3px #e0572b22}
+h1{font-size:clamp(28px,5vw,42px);letter-spacing:-.02em;margin:.2em 0 .1em;line-height:1.15}
+h2{margin:0 0 6px;font-size:20px}
+.lead{color:var(--muted);margin:0 0 16px;max-width:62ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px;margin:0 0 16px}
+.hint{color:var(--muted);font-size:14px;margin:6px 0 0;overflow-wrap:anywhere}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 16px;font-size:14px;color:var(--muted)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--line);display:inline-block}
+.dot.live{background:var(--green)}.dot.err{background:var(--warn)}
+button.ghost{background:#fff;color:var(--ink);border:1.5px solid var(--line);border-radius:10px;padding:6px 12px;font:600 14px var(--font);cursor:pointer}
+button.ghost:focus-visible,a:focus-visible{outline:3px solid #e0572b55;outline-offset:2px}
+.hero{display:grid;grid-template-columns:1fr;gap:14px}
+.hf{font:700 clamp(44px,12vw,64px)/1 var(--font);letter-spacing:-.03em}
+.hf small{font-size:15px;font-weight:600;color:var(--muted);letter-spacing:0;display:block;margin-bottom:6px}
+.verdict{font-weight:600;margin:8px 0 0}.verdict.ok{color:var(--green)}.verdict.bad{color:var(--accent)}
+.meter{position:relative;height:12px;border-radius:999px;margin-top:34px!important;background:linear-gradient(90deg,#F5C7B6 0%,#FBE3D9 30%,var(--green2) 60%,var(--green2) 100%);margin:18px 0 26px}
+.meter .fill{position:absolute;top:-4px;width:4px;height:20px;border-radius:2px;background:var(--ink);transform:translateX(-2px)}
+.meter .mark{position:absolute;top:-6px;height:24px;border-left:2px dashed var(--accent)}
+.meter .lab{position:absolute;top:22px;font:600 12px var(--mono);color:var(--muted);transform:translateX(-50%);white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+@media(min-width:640px){.stats{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.stat{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#FAF9F6}
+.stat b{display:block;font-size:19px}.stat span{color:var(--muted);font-size:13px}
+.b{display:grid;grid-template-columns:44px 1fr auto;gap:4px 12px;padding:12px 0;border-top:1px solid var(--line);align-items:start}
+.b .n{font:600 15px var(--mono);color:var(--muted)}.b .t{font-weight:600;overflow-wrap:anywhere}.b .m{grid-column:2/4;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+@media(max-width:480px){.b{grid-template-columns:34px 1fr auto}.b .m{grid-column:1/4}}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.open{background:#FBE3D9;color:#9A3412}.paid{background:var(--green2);color:var(--green)}.refunded{background:#E8EAED;color:#3c4043}
+.armed{background:#FFF2C6;color:#7A5300}
+.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px 6px;border-top:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;white-space:nowrap}td.nw{white-space:nowrap}
+.mono{font-family:var(--mono);word-break:break-all}a{color:inherit}
+.err{color:var(--warn);font-size:14px;margin:8px 0 0}
+.rc1{color:var(--warn);font-weight:600}
+.addr{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px}.addr dt{color:var(--muted)}.addr dd{margin:0;font-family:var(--mono);overflow-wrap:anywhere}
+.sa{word-break:normal;white-space:nowrap}
+.meter .lab.ln{top:-24px;color:var(--accent)}
+.loglist{font:13px/1.5 var(--mono);margin-top:10px;border-top:1px solid var(--line)}
+.loglist div{display:grid;grid-template-columns:auto 1fr auto;gap:2px 12px;padding:6px 0;border-bottom:1px solid var(--line)}
+.loglist .lt{color:var(--muted)}.loglist .la{overflow-wrap:anywhere}
+@media(max-width:480px){.loglist div{grid-template-columns:1fr auto}.loglist .la{grid-column:1/3;grid-row:2}}
+</style>
+<noscript><style>.js-only{display:none}</style></noscript>
+</head>
+<body><main>
+<nav class="tabs" aria-label="Handshake app"><a href="../">Post a bounty (testnet)</a><a href="./" aria-current="page">Guard (live, mainnet)</a></nav>
+<p class="hint">Mainnet · Aave v3 on Base · watched by Reactive mainnet · read-only: no wallet, no keys</p>
+<h1>My Aave position, guarded.</h1>
+<p class="lead">I borrow USDC on Aave v3 on Base. A standing Handshake bounty pays whoever repays part of my debt while my health factor is under my line. Liquidation would cost 5% of the repaid debt; the tip is 2%. Everything below is read live by your browser from public RPCs.</p>
+
+<noscript><div class="card"><h2>Without JavaScript</h2>
+<p class="hint">This view reads the chain from your browser, so it needs JavaScript. The same facts, on the explorers:</p>
+<dl class="addr" style="margin-top:10px">
+<dt>Owner (Aave position)</dt><dd><a href="https://basescan.org/address/0xb1B705981CDFfA4C3F5611A0F08318906A5D2Cc2">0xb1B705981CDFfA4C3F5611A0F08318906A5D2Cc2</a></dd>
+<dt>Guard escrow (Base)</dt><dd><a href="https://basescan.org/address/0x011aD6cB25774b5Ae2613E2CAc6D7E78Ca47b6D9#events">0x011aD6cB25774b5Ae2613E2CAc6D7E78Ca47b6D9</a></dd>
+<dt>Watcher (Reactive mainnet)</dt><dd><a href="https://reactscan.net/address/0xB1829f438e42A8a6Fc1a63eC01E3B035B46199eB">0xB1829f438e42A8a6Fc1a63eC01E3B035B46199eB</a></dd>
+<dt>Aave v3 Pool (Base)</dt><dd><a href="https://basescan.org/address/0xA238Dd80C259a72e81d7e4664a9801593F98d1c5">0xA238Dd80C259a72e81d7e4664a9801593F98d1c5</a></dd>
+<dt>Rescuer log</dt><dd><a href="rescuer-log.json">rescuer-log.json</a> (static snapshot)</dd>
+</dl></div></noscript>
+
+<div class="bar js-only" role="status" aria-live="polite"><span class="dot" id="dot"></span><span id="upd">Reading the chain…</span><span>Auto-refreshes every 30 s</span><button class="ghost" id="again" type="button">Refresh now</button></div>
+
+<section class="card js-only" aria-labelledby="h-pos">
+  <h2 id="h-pos">Health factor, live</h2>
+  <div class="hero">
+    <div><div class="hf" id="hf"><small>Aave v3 Base · owner <a class="mono" id="ownerLink" href="https://basescan.org/address/0xb1B705981CDFfA4C3F5611A0F08318906A5D2Cc2">0xb1B7…2Cc2</a></small><span id="hfv">…</span></div>
+      <p class="verdict" id="verdict"></p></div>
+  </div>
+  <div class="meter" id="meter" aria-hidden="true"></div>
+  <div class="stats">
+    <div class="stat"><b id="sLine">…</b><span>guard line (opens below)</span></div>
+    <div class="stat"><b id="sDrop">…</b><span>ETH drop to the line (est.)</span></div>
+    <div class="stat"><b id="sColl">…</b><span>collateral (Aave oracle)</span></div>
+    <div class="stat"><b id="sDebt">…</b><span>debt</span></div>
+  </div>
+  <p class="hint" id="posNote">Read with <span class="mono">Pool.getUserAccountData</span>. Liquidation starts at 1.00.</p>
+  <p class="err" id="posErr" hidden></p>
+</section>
+
+<section class="card js-only" aria-labelledby="h-g">
+  <h2 id="h-g">Guards on the escrow</h2>
+  <p class="hint">Escrow <a class="mono" href="https://basescan.org/address/0x011aD6cB25774b5Ae2613E2CAc6D7E78Ca47b6D9">0x011aD6cB25774b5Ae2613E2CAc6D7E78Ca47b6D9</a> on Base. <span class="mono">arm(id)</span> succeeds only while the owner's health factor is under the line, and a repay pays out only within 1 hour of an arm.</p>
+  <div id="guards"><p class="hint">Loading…</p></div>
+  <p class="err" id="gErr" hidden></p>
+</section>
+
+<section class="card js-only" aria-labelledby="h-w">
+  <h2 id="h-w">Watcher runway (Reactive mainnet)</h2>
+  <div class="stats">
+    <div class="stat"><b id="wBal">…</b><span>REACT balance</span></div>
+    <div class="stat"><b id="wLeft">…</b><span>runway left</span></div>
+    <div class="stat" style="grid-column:span 2"><b id="wUntil">…</b><span><span class="mono">fundedUntil()</span></span></div>
+  </div>
+  <p class="hint"><span class="mono">fundedUntil()</span> counts every open subscription at its full event cap, so it is the worst case. Watcher <a class="mono" href="https://reactscan.net/address/0xB1829f438e42A8a6Fc1a63eC01E3B035B46199eB">0xB1829f438e42A8a6Fc1a63eC01E3B035B46199eB</a>; REACT is topped up by hand.</p>
+  <p class="err" id="wErr" hidden></p>
+</section>
+
+<section class="card js-only" aria-labelledby="h-e">
+  <h2 id="h-e">Latest escrow events</h2>
+  <p class="hint">GuardArmed, BountyPaid, BountyRefunded and CallbackSkipped logs from the escrow, newest first.</p>
+  <div id="ev"><p class="hint">Loading…</p></div>
+  <p class="err" id="eErr" hidden></p>
+</section>
+
+<section class="card js-only" aria-labelledby="h-r">
+  <h2 id="h-r">Rescuer log</h2>
+  <p class="hint" id="rAsOf">Loading…</p>
+  <div class="loglist" id="rl" role="list" aria-label="Latest rescuer checks, newest first"></div>
+  <p class="hint">Anyone can run the same rescuer with their own key: <span class="mono">script/rescuer.sh</span> (dry run by default). <a href="rescuer-log.json">Full snapshot (JSON)</a>.</p>
+</section>
+
+<p class="hint">Contracts verified on Sourcify (exact match): <a href="https://repo.sourcify.dev/8453/0x011aD6cB25774b5Ae2613E2CAc6D7E78Ca47b6D9">escrow</a>, <a href="https://repo.sourcify.dev/1597/0xB1829f438e42A8a6Fc1a63eC01E3B035B46199eB">watcher</a>. Code: <a href="https://github.com/swiftbotlabs/handshake">github.com/swiftbotlabs/handshake</a></p>
+</main>
+<script src="guard.js"></script>
+</body></html>

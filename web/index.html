@@ -32,8 +32,12 @@ th{color:var(--muted);font-weight:600}.pill{display:inline-block;padding:2px 8px
 .open{background:#FBE3D9;color:#9A3412}.paid{background:var(--green2);color:var(--green)}.refunded{background:#E8EAED;color:#3c4043}
 .mono{font-family:var(--mono);word-break:break-all}a{color:inherit}
 .hide{display:none}
+nav.tabs{display:flex;gap:6px;margin:0 0 18px;flex-wrap:wrap}
+nav.tabs a{padding:8px 14px;border-radius:999px;border:1.5px solid var(--line);background:#fff;text-decoration:none;font-weight:600;font-size:15px}
+nav.tabs a[aria-current=page]{border-color:var(--accent);box-shadow:0 0 0 3px #e0572b22}
 </style></head>
 <body><main>
+<nav class="tabs" aria-label="Handshake app"><a href="./" aria-current="page">Post a bounty (testnet)</a><a href="guard/">Guard (live, mainnet)</a></nav>
 <p class="hint">Testnet demo · Base Sepolia escrow · Reactive Lasna · proofs from Ethereum Sepolia</p>
 <h1>Post a bounty. Walk away.</h1>
 <p class="lead">Pick a template, set the reward and a deadline, and sign once. Reactive Network pays the first address the chain proves did the work, or refunds you at the deadline. Nobody has to watch it.</p>

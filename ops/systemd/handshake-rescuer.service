@@ -1,0 +1,31 @@
+# systemd --user unit for the unattended Handshake rescuer (live guard escrow on Base, see script/rescuer_service.sh).
+# Install: cp ops/systemd/handshake-rescuer.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#          && systemctl --user enable --now handshake-rescuer.service
+# Logs: /data/reactive-omni/rescuer-log/rescuer.log (one line per guard per check) and journalctl --user -u handshake-rescuer
+[Unit]
+Description=Handshake Aave guard rescuer (live escrow, Base)
+After=network-online.target
+Wants=network-online.target
+# never give up on restarts (an RPC outage must not stop it for good); config errors (exit 2) are not restarted
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/data/reactive-omni/handshake
+Environment=MODE=send
+Environment=INTERVAL=60
+Environment=MIN_PROFIT_USD=0.001
+Environment=MAX_FAILS=5
+Environment=LOG_DIR=/data/reactive-omni/rescuer-log
+Environment=PATH=/home/agent/.local/bin:/home/agent/.foundry/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/data/reactive-omni/handshake/script/rescuer_service.sh
+Restart=on-failure
+RestartSec=60
+RestartPreventExitStatus=2
+UMask=0022
+NoNewPrivileges=yes
+MemoryMax=300M
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

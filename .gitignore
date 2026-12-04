@@ -6,3 +6,4 @@ broadcast/
 evidence/.cache/
 __pycache__/
 *.bak-*
+web/guard/rescuer-log.json
