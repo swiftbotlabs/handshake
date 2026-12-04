@@ -3,10 +3,29 @@
 Started 2026-12-04T00:03Z. Local only: nothing broadcast, no keys or secrets read, no push.
 
 ## Progress
-- [ ] 1 README counts from real data
-- [ ] 2 script/rescuer.sh + fork rehearsal (evidence/rescuer-rehearsal.md)
-- [ ] 3 historical ETH drop replay (test/AaveGuardReplay.t.sol, evidence/eth-drop-replay.md)
-- [ ] 4 stretch: self-executing mode (or design note)
+- [x] 1 README counts from real data (and script/mutants.sh repaired: it had stopped applying 2 patches since the guard commits)
+- [x] 2 script/rescuer.sh + script/rescuer_rehearse.sh (REHEARSAL OK) -> evidence/rescuer-rehearsal.md
+- [x] 3 20 Nov 2026 drop replay: test/AaveGuardReplay.t.sol -> evidence/eth-drop-replay.md (+ raw .txt)
+- [x] 4 self-executing mode (guard v2): setAutoRepay/autoRepay + AnswerUpdated trigger; test/AaveGuardAuto.t.sol (10);
+      replay position F on the real feed logs; docs/AAVE_GUARD.md "Self-executing mode". NOT deployed.
+
+## Final verification (01:00Z, final code)
+- `forge test`: 126 passed, 0 failed, 3 skipped (129). Skipped = dry-run replay + the two Base-fork suites (off a fork).
+- `forge test --match-contract AaveGuardReplayTest --fork-url https://base-rpc.publicnode.com`: 1 passed.
+- `forge test --match-contract AaveGuardForkTest --fork-url https://mainnet.base.org --fork-block-number 65749742`: 2 passed.
+- `script/mutants.sh`: 30 of 30 killed. `script/coverage.sh`: 556/556 lines, 161/168 branches, 72/72 functions.
+- `script/aave_guard_rehearse.sh`: REHEARSAL OK on the v2 code (its evidence file kept at the v1 run that matches mainnet).
+- `script/rescuer_rehearse.sh`: RESCUER REHEARSAL OK (profit gate, healthy, watchdog controls).
+- Live read-only dry run: `script/rescuer.sh --once` against the mainnet escrow: guard #2 HF 1.3977 vs line 1.25, healthy.
+
+## Open risks
+- Guard v2 is not deployed; the live pair is v1. Reactive mainnet delivery of Base `AnswerUpdated` logs is not proven live.
+- A v2 watcher needs an event cap of ~60/h for the feed (live v1 watcher: 3/h), which raises its worst-case REACT budget.
+- Aave's source lags the Chainlink event ~30 s on Base: the first auto request at a crossing is refused; the repay comes
+  at the next update under the trigger (178 s after the crossing on 20 Nov). A rescuer can be faster.
+- Rescuer economics: ~430k gas per rescue; tips must be sized well above gas (demo 0.02 USDC tip nets <$0.01).
+- The replay mixes persistent Aave state across rollFork (documented in the evidence).
+
 
 Baseline `forge test` on main: 116 passed, 0 failed, 2 skipped.
 
@@ -25,3 +44,13 @@ Baseline `forge test` on main: 116 passed, 0 failed, 2 skipped.
   Fixed both patterns, added 4 guard mutants (arm HF gate, unarmed payout, owner's own repay, topic2 pin): 25 total.
 - Item 4 being built in a scratch worktree (~/agent/tmp/guardv2/wt, branch guard-v2-auto, not for pushing): setAutoRepay /
   autoRepay callback in the escrow, AnswerUpdated price trigger in the reactive; 8 unit tests pass there.
+- 00:45Z items 1-3 committed (2475b32): 116 passed / 3 skipped offline; 25 of 25 mutants killed; coverage 439/439 lines.
+- Item 4 implemented in the main tree (from the scratch worktree): `setAutoRepay` + `autoRepay` callback in the escrow
+  (HF-gated, never reverts, unused/partial/refused amounts back to the owner, returned on close), `AutoRepaySet`/`AutoRepaid`
+  mirrors + Chainlink `AnswerUpdated` trigger in the reactive (own 1-min hold, metered like proofs, resumable, 700k callback
+  gas). 8 unit tests, 5 more mutants (30 total), replay position F fed with the aggregator's real logs.
+  Found on the replay: Aave's WETH source shows each Chainlink answer 152-155 blocks (~30 s) after `AnswerUpdated`, so the
+  request for the crossing update was refused "healthy"; the 5-min guard hold would have delayed the retry, so auto-repays
+  use a 1-min hold. F repaid at block 60000586, 178 s after Aave's price crossed (59999692). With the live watcher's 3/h
+  event cap the feed subscription would be paused during a crash: a v2 watcher needs ~60/h (replay sets 60).
+  Also: a rescuer watching at 59999692 would have beaten the auto-repay (seen in a run with the fallback rescuer on).

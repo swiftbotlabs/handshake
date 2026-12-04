@@ -25,21 +25,25 @@ python3 -I -u script/triples.py      # rebuild this page, triples.csv and totals
 
 ## Test coverage of the contracts (`script/coverage.sh`, `forge coverage` over src/)
 
-116 tests passed, 0 failed, 3 skipped (119 total tests).
+126 tests passed, 0 failed, 3 skipped (129 total tests).
 
 | File                      | % Lines           | % Statements     | % Branches       | % Funcs         |
 |---|---|---|---|---|
-| src/HandshakeEscrow.sol   | 100.00% (217/217) | 99.65% (285/286) | 98.41% (62/63)   | 100.00% (32/32) |
-| src/HandshakeReactive.sol | 100.00% (218/218) | 99.29% (278/280) | 97.10% (67/69)   | 100.00% (29/29) |
+| src/HandshakeEscrow.sol   | 100.00% (281/281) | 98.68% (375/380) | 93.59% (73/78)   | 100.00% (36/36) |
+| src/HandshakeReactive.sol | 100.00% (271/271) | 99.45% (362/364) | 97.73% (86/88)   | 100.00% (35/35) |
 | src/demo/KeeperJobs.sol   | 100.00% (4/4)     | 100.00% (3/3)    | 100.00% (2/2)    | 100.00% (1/1)   |
-| Total                     | 100.00% (439/439) | 99.47% (566/569) | 97.76% (131/134) | 100.00% (62/62) |
+| Total                     | 100.00% (556/556) | 99.06% (740/747) | 95.83% (161/168) | 100.00% (72/72) |
 
 Not reached by any test:
 
-- `branch src/HandshakeEscrow.sol:411  if (!ok) revert TransferFailed();`
-- `branch src/HandshakeReactive.sol:261  if (conditions[id].chainId != 0) return; // duplicate delivery`
-- `branch src/HandshakeReactive.sol:320  if (keyRefs[wild2Key] != 0) _meter(wild2Key);`
-  (the vault transfer cannot fail: the vault always accepts ETH from the escrow; a duplicate `ProofCondition2` delivery; a wildcard guard key, which `postGuardToken` cannot create because it requires a pinned topic1)
+- `branch src/HandshakeEscrow.sol:390  if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert TokenTransferFailed();`
+- `branch src/HandshakeEscrow.sol:392  if (received == 0) revert BadAmount();`
+- `branch src/HandshakeEscrow.sol:435  if (repaid > got) repaid = got; // the allowance already caps it; never return more than arrived`
+- `branch src/HandshakeEscrow.sol:437  if (back != 0 && !_tokenCall(token, abi.encodeWithSelector(0xa9059cbb, b.issuer, back))) back = 0; // stays here`
+- `branch src/HandshakeEscrow.sol:511  if (!ok) revert TransferFailed();`
+- `branch src/HandshakeReactive.sol:292  if (conditions[id].chainId != 0) return; // duplicate delivery`
+- `branch src/HandshakeReactive.sol:352  if (keyRefs[wild2Key] != 0) _meter(wild2Key);`
+  (failure paths no honest token or pool takes: a vault ETH transfer that cannot fail, a failed or empty token transfer into an auto-repay, a pool taking more than its allowance, a failed hand-back of an unused repay; a duplicate `ProofCondition2` delivery; a wildcard guard key, which `postGuardToken` cannot create because it requires a pinned topic1)
 
 ## v1 (escrow on Base Sepolia)
 

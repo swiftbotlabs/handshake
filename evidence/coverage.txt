@@ -1,10 +1,14 @@
-forge coverage --report summary (forge Version: 1.8.5), 2026-12-04T00:31:39Z
-Ran 16 test suites in 2.09s (4.35s CPU time): 116 tests passed, 0 failed, 3 skipped (119 total tests)
+forge coverage --report summary (forge Version: 1.8.5), 2026-12-04T00:57:30Z
+Ran 17 test suites in 2.00s (4.32s CPU time): 126 tests passed, 0 failed, 3 skipped (129 total tests)
 | File                      | % Lines           | % Statements     | % Branches       | % Funcs         |
-| src/HandshakeEscrow.sol   | 100.00% (217/217) | 99.65% (285/286) | 98.41% (62/63)   | 100.00% (32/32) |
-| src/HandshakeReactive.sol | 100.00% (218/218) | 99.29% (278/280) | 97.10% (67/69)   | 100.00% (29/29) |
+| src/HandshakeEscrow.sol   | 100.00% (281/281) | 98.68% (375/380) | 93.59% (73/78)   | 100.00% (36/36) |
+| src/HandshakeReactive.sol | 100.00% (271/271) | 99.45% (362/364) | 97.73% (86/88)   | 100.00% (35/35) |
 | src/demo/KeeperJobs.sol   | 100.00% (4/4)     | 100.00% (3/3)    | 100.00% (2/2)    | 100.00% (1/1)   |
-| Total                     | 100.00% (439/439) | 99.47% (566/569) | 97.76% (131/134) | 100.00% (62/62) |
-MISS branch src/HandshakeEscrow.sol:411  if (!ok) revert TransferFailed();
-MISS branch src/HandshakeReactive.sol:261  if (conditions[id].chainId != 0) return; // duplicate delivery
-MISS branch src/HandshakeReactive.sol:320  if (keyRefs[wild2Key] != 0) _meter(wild2Key);
+| Total                     | 100.00% (556/556) | 99.06% (740/747) | 95.83% (161/168) | 100.00% (72/72) |
+MISS branch src/HandshakeEscrow.sol:390  if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert TokenTransferFailed();
+MISS branch src/HandshakeEscrow.sol:392  if (received == 0) revert BadAmount();
+MISS branch src/HandshakeEscrow.sol:435  if (repaid > got) repaid = got; // the allowance already caps it; never return more than arrived
+MISS branch src/HandshakeEscrow.sol:437  if (back != 0 && !_tokenCall(token, abi.encodeWithSelector(0xa9059cbb, b.issuer, back))) back = 0; // stays here
+MISS branch src/HandshakeEscrow.sol:511  if (!ok) revert TransferFailed();
+MISS branch src/HandshakeReactive.sol:292  if (conditions[id].chainId != 0) return; // duplicate delivery
+MISS branch src/HandshakeReactive.sol:352  if (keyRefs[wild2Key] != 0) _meter(wild2Key);

@@ -4,7 +4,7 @@ Post a bounty and walk away. Handshake pays the winner the moment the chain prov
 happened, and refunds you by itself if the deadline passes. No keeper bot, no server, no reminder in your calendar.
 
 **My own use, live on mainnet (3 Dec 2026): a guard on my own Aave v3 position on Base.** I keep a standing bounty: anyone who repays part of my USDC debt while my health factor is under my line gets that amount back plus a 2% tip, paid by the chain within a minute. No bot holds my key, I pay only for a repay that happened, and the tip is under half Aave's 5% liquidation penalty. First run: position at HF 1.40 ([borrow](https://basescan.org/tx/0x7ed401f18ee5dc438fab03bbe57f277982b4f70e91dbf573cdc823a0209f6cf4)), guard posted ([tx](https://basescan.org/tx/0x3b3aef315c8692fc97124ecb7405539b2a8436227e4acff2c41f09a7810f7d40)), armed below the line ([arm](https://basescan.org/tx/0xa1054dd06bf0bd351f01f7487c20c9afb656607591389a8bd6b6d1f48062dfca)), a second wallet repaid 1 USDC for me ([repay](https://basescan.org/tx/0x0de195fea82dcbbedbca4bd3734798e74572f588eae21ada5548dd29eed2470d)) and was paid 1.02 USDC 57 s later ([paid](https://basescan.org/tx/0x2e90e7501b2a017b9969ef7d6cf27c048d7893c50ab2150ba6513b669d15f14f)). Guard #2 (line HF 1.25) is open on the same position until 8 Dec ([post](https://basescan.org/tx/0x1f11ef2f04d12e4ca2498d12bb38cbb45ed03afae1521cf0775953b7abac58b3)). How it works and its limits: [docs/AAVE_GUARD.md](docs/AAVE_GUARD.md).
-Anyone can be the rescuer with `script/rescuer.sh` and their own key: it finds open guards, checks each owner's health factor and the profit after gas, then arms, repays and waits for the payout (dry run by default; rehearsed end to end on a Base fork: [evidence/rescuer-rehearsal.md](evidence/rescuer-rehearsal.md)). Replayed on the real ETH drop of 20 Nov 2026 on Base (-10.0% in 4 h 49 min, Aave's own oracle), a guarded position was rescued at the exact oracle update that crossed its line, 3 h 52 min before its unguarded twin became liquidatable: [evidence/eth-drop-replay.md](evidence/eth-drop-replay.md).
+Anyone can be the rescuer with `script/rescuer.sh` and their own key: it finds open guards, checks each owner's health factor and the profit after gas, then arms, repays and waits for the payout (dry run by default; rehearsed end to end on a Base fork: [evidence/rescuer-rehearsal.md](evidence/rescuer-rehearsal.md)). Replayed on the real ETH drop of 20 Nov 2026 on Base (-10.0% in 4 h 49 min, Aave's own oracle), a guarded position was rescued at the exact oracle update that crossed its line, 3 h 52 min before its unguarded twin became liquidatable: [evidence/eth-drop-replay.md](evidence/eth-drop-replay.md). Guard v2 (in the code and tests, not deployed) adds a self-executing mode: the owner pre-funds the repay and a Chainlink price update below a trigger makes the reactive contract call it back, still only while HF is under the line; on the same replay it repaid with no rescuer, 178 s after Aave's price crossed the line ([docs](docs/AAVE_GUARD.md#self-executing-mode-guard-v2-in-the-code-and-tests-not-deployed)).
 
 **On mainnet (26 Nov 2026): a 1 USDC bounty on Base, watched from Reactive mainnet, was paid to an outside address 69 s after it was
 posted and 2 s after the proof, with nobody touching it.** On 1 Dec a second one paid another outside address 1 s after its proof, and a third refunded itself by cron. Every hash: [Mainnet runs](#mainnet-runs-26-nov-and-1-dec-2026).
@@ -276,7 +276,7 @@ be; a cap alone leaves the published number wrong. v6 does both:
 - **Proof:** `test/HandshakeRunway.t.sol` replays the 22 Nov incident: a busy event at 300 logs an hour against a 1 lREACT watcher,
   billed the way Reactive bills (every delivered log while subscribed, every tick). With the cap, the balance lasts at least until the
   published `fundedUntil()` and over 90 % of the logs never reach the bill. The control, with the cap loosened to its widest setting, goes
-  short in under 4 hours, long before the ticks-only runway it would have shown. Five of `script/mutants.sh`'s 25 planted bugs are in this code (cap never
+  short in under 4 hours, long before the ticks-only runway it would have shown. Five of `script/mutants.sh`'s 30 planted bugs are in this code (cap never
   pauses, `fundedUntil()` ignores events, double unsubscribe on close, early resume, uncounted subscriptions); the suite kills all 5.
 
 **Fees to REACT, on chain (v5).** The posting fee is collected in ETH on the escrow chain. The escrow keeps a fixed `gasFloor` for callback
@@ -299,8 +299,8 @@ one transaction from your browser wallet on Base Sepolia, and lists the latest b
 ## Run it yourself
 
 ```shell
-forge test                                   # 116 passed, 3 skipped (the dry-run replay runs only from dryrun.sh; the two Base fork suites need --fork-url)
-./script/mutants.sh                          # 25 planted bugs; the suite must kill every one
+forge test                                   # 126 passed, 3 skipped (the dry-run replay runs only from dryrun.sh; the two Base fork suites need --fork-url)
+./script/mutants.sh                          # 30 planted bugs; the suite must kill every one
 ./script/fund.sh lreact 0.02                 # Sepolia ETH -> Lasna lREACT (Reactive's faucet contract)
 ./script/fund.sh base 0.01                   # Sepolia ETH -> Base Sepolia (L1StandardBridge)
 RX_FUND=1.5ether ESC_FUND=0.002ether ./script/deploy.sh
@@ -310,8 +310,10 @@ RX_FUND=1.5ether ESC_FUND=0.002ether ./script/deploy.sh
 
 The scripts read a testnet key from an env file (`RX_TN_KEY`, `RX_TN_ADDR`; optionally a second key `RX_KEEPER_KEY` for the keeper).
 
-Tests: `forge test` reports **116 passed, 0 failed, 3 skipped** (skipped: the dry-run replay, which `script/dryrun.sh` runs with real logs, and the two Base-fork suites below, which skip themselves off a fork); the 116 include 6 fuzz tests and the invariant campaign (7 invariants, counted by forge as 1 test); coverage of src/: 439/439 lines, 131/134 branches, 62/62 functions
-(`script/coverage.sh`; the three branches left: a vault transfer that cannot fail, a duplicate `ProofCondition2` delivery, and a wildcard guard key that no escrow path can post). `test/HandshakeGuards.t.sol` (16) and
+Tests: `forge test` reports **126 passed, 0 failed, 3 skipped** (skipped: the dry-run replay, which `script/dryrun.sh` runs with real logs, and the two Base-fork suites below, which skip themselves off a fork); the 126 include 6 fuzz tests and the invariant campaign (7 invariants, counted by forge as 1 test); coverage of src/: 556/556 lines, 161/168 branches, 72/72 functions
+(`script/coverage.sh`; the seven branches left: a vault transfer that cannot fail, a failed or empty token transfer into an auto-repay, a pool
+taking more than its allowance, a failed hand-back of an unused repay, a duplicate `ProofCondition2` delivery, and a wildcard guard key that
+no escrow path can post). `test/HandshakeGuards.t.sol` (16) and
 `test/HandshakeCoverage.t.sol` (5): every guard branch (duplicate deliveries, malformed proof logs, retry spacing, refused ETH and
 ERC-20 payouts, allowlisted token bounties, debt cover). `test/HandshakeReplay.t.sol`: the dry-run replay of a real loop (`script/dryrun.sh`). `test/HandshakeFees.t.sol` (7): fees above the floor
 fund the watcher, auto every 10 fees, never bounty money, a broken funder never blocks a post. `HandshakeLiquidationTest` (3): an
@@ -330,18 +332,24 @@ wrong; the allowlist is emitted before the condition; only the issuer can restri
   allowance, bad token addresses, fee-on-transfer tokens, separate ETH/token books, and a fuzz test over amounts and transfer fees.
 - `test/AaveGuard.t.sol` (15): guard bounties: the arm gate, the topic2 pin, self-repay, the minimum repay, refunds, a shared
   subscription, and positive controls (an unpinned bounty pays a stranger's repay; an ungated guard pays an unarmed repay).
+- `test/AaveGuardAuto.t.sol` (10): the self-executing mode (guard v2, not deployed): a feed price under the trigger repays from
+  the owner's pre-funded amount only if HF is under the line; partial and refused repays go back to the owner; the escrow's own
+  repay never pays the bounty; the unused amount goes home when the guard closes; stale callbacks are no-ops; the repaid amount is counted from token
+  balances, not the pool's word; the feed subscription is capped and resumes.
 - `test/AaveGuardFork.t.sol` (2, on a Base fork): the guard loop on the real Aave v3 Pool, USDC and WETH ([evidence](evidence/aave-guard-fork-test.txt)).
-- `test/AaveGuardReplay.t.sol` (1, on a Base archive fork): the 20 Nov 2026 ETH drop replayed block by block ([evidence](evidence/eth-drop-replay.md)).
+- `test/AaveGuardReplay.t.sol` (1, on a Base archive fork): the 20 Nov 2026 ETH drop replayed block by block, including the
+  aggregator's real `AnswerUpdated` logs driving a self-executing repay ([evidence](evidence/eth-drop-replay.md)).
 - `test/HandshakeInvariant.t.sol` (7 invariants, 64 runs x 50 random calls: ETH and USDC posts, claims, accepts, cancels, time jumps,
   proof and expiry callbacks including duplicates and wrong ids, public expiry, gas bills): the vault always equals the open bounties;
   money is conserved; no bounty is closed twice or changes after closing; callback gas and REACT are paid only from fees; the token books balance
   even with a 1 % fee-on-transfer USDC; a restricted bounty never pays an address off its allowlist.
-- `script/mutants.sh`: 25 planted bugs (a missing balance update on payout or refund, no "still open" check, paying after the deadline,
+- `script/mutants.sh`: 30 planted bugs (a missing balance update on payout or refund, no "still open" check, paying after the deadline,
   early expiry, the fee leaking into the vault, no minimum, token books, trusting the requested token amount, no exact fee, the escrow
   or the watcher letting an off-list winner through, the allowlist emitted after the condition, a fee sweep that ignores the gas floor or credits the caller, a data-word
   winner that accepts a non-address; and in v6 a cap that never pauses, a `fundedUntil()` that ignores events, a double unsubscribe on
   close, an early resume, uncounted subscriptions; and in the Aave guard an `arm()` that ignores the health factor, a payout without
-  a fresh arm, the owner's own repay paid, a subscription without the topic2 pin). The suite kills all 25.
+  a fresh arm, the owner's own repay paid, a subscription without the topic2 pin; and in guard v2's self-executing repay no HF
+  check, an ignored trigger, the escrow's own repay forwarded, the escrow paying itself, the unused repay kept). The suite kills all 30.
 
 ## Limits
 
@@ -356,8 +364,8 @@ wrong; the allowlist is emitted before the condition; only the issuer can restri
 
 Every commit in this repository is from the event: the first on 18 Nov 2026, the latest on 4 Dec 2026 (`git log --reverse --format='%ad %h %s' --date=short`;
 the dates are in the commits' own time zone, UTC+5:30, so the 4 Dec commits started at 23:22 UTC on 3 Dec).
-Commits per day: 18 Nov 25, 25 Nov 7, 26 Nov 2, 28 Nov 1, 1 Dec 6, 4 Dec 13 (the Aave guard and its mainnet run, the rescuer, the 20 Nov drop replay):
-54 in all, this one included. Every on-chain transaction above is dated on its explorer.
+Commits per day: 18 Nov 25, 25 Nov 7, 26 Nov 2, 28 Nov 1, 1 Dec 6, 4 Dec 15 (the Aave guard and its mainnet run, the rescuer, the 20 Nov drop
+replay, the self-executing mode): 56 in all, this one included. Every on-chain transaction above is dated on its explorer.
 
 ## License
 
