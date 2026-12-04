@@ -186,6 +186,23 @@ contract HandshakeEscrow is AbstractCallback {
     /// @notice How long an arm() stays valid: a repay proof settles only within this window after the health factor was seen low.
     uint256 public constant ARM_WINDOW = 1 hours;
 
+    /// @notice SELF-EXECUTING guards: the owner pre-funds a repay of the guard's debt reserve. The reactive contract watches a
+    ///         price feed (Chainlink AnswerUpdated) and, when a reported price is at or under `triggerPrice`, asks this
+    ///         contract to repay. The price is only the trigger: the repay happens only if the health factor, read here on
+    ///         this chain, is under the guard's line. The guard's bounty stays open as the fallback for third-party rescuers.
+    struct AutoRepay {
+        uint256 amount;
+        address feed;
+        int256 triggerPrice;
+    }
+
+    mapping(uint256 => AutoRepay) public autoRepays;
+
+    event AutoRepaySet(uint256 indexed id, uint256 chainId, address feed, int256 triggerPrice, uint256 amount);
+    /// @notice repaid = what the pool took; returned = what went back to the issuer (unused remainder, or all of it if the
+    ///         pool refused the repay). Also emitted (repaid 0) when a closing guard hands back an unused auto-repay.
+    event AutoRepaid(uint256 indexed id, address indexed user, uint256 repaid, uint256 healthFactor, uint256 returned);
+
     constructor(
         IPayable callbackProxy_,
         address reactive_,
@@ -354,6 +371,89 @@ contract HandshakeEscrow is AbstractCallback {
         emit GuardArmed(id_, hf, block.timestamp + ARM_WINDOW);
     }
 
+    /// @notice The issuer of an open, health-factor-gated guard pre-funds a self-executing repay (see AutoRepay). One per
+    ///         guard; the token is the guard's own (it must be the debt reserve the guard watches). Approve this escrow first.
+    function setAutoRepay(uint256 id_, uint256 amount_, address feed_, int256 triggerPrice_) external {
+        Bounty storage b = bounties[id_];
+        if (msg.sender != b.issuer) revert NotIssuer();
+        if (b.status != Status.Open) revert NotOpen(id_, b.status);
+        Guard storage g = guards[id_];
+        if (g.pool == address(0)) revert NotGuard();
+        address token = tokenOf[id_];
+        if (
+            autoRepays[id_].amount != 0 || amount_ == 0 || feed_ == address(0) || triggerPrice_ <= 0
+                || conditions[id_].topic1 != uint256(uint160(token))
+        ) revert BadCondition();
+        uint256 before = _balanceOf(token, address(vault));
+        (bool ok, bytes memory ret) =
+            token.call(abi.encodeWithSelector(0x23b872dd, msg.sender, address(vault), amount_)); // transferFrom
+        if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert TokenTransferFailed();
+        uint256 received = _balanceOf(token, address(vault)) - before;
+        if (received == 0) revert BadAmount();
+        openTotalOf[token] += received;
+        autoRepays[id_] = AutoRepay({ amount: received, feed: feed_, triggerPrice: triggerPrice_ });
+        emit AutoRepaySet(id_, block.chainid, feed_, triggerPrice_, received);
+    }
+
+    /// @notice Called by Reactive when the watched feed reported a price at or under the trigger. Never reverts: anything
+    ///         that does not apply is a CallbackSkipped no-op, and a repay the pool refuses sends the funds back to the issuer.
+    function autoRepay(address reactive_, uint256 id_) external onlyServiceProvider onlyCallbackSender(reactive_) {
+        AutoRepay storage a = autoRepays[id_];
+        Bounty storage b = bounties[id_];
+        if (a.amount == 0 || b.status != Status.Open) {
+            emit CallbackSkipped(id_, "no auto repay");
+            return;
+        }
+        if (block.timestamp >= b.deadline) {
+            emit CallbackSkipped(id_, "past deadline");
+            return;
+        }
+        Guard storage g = guards[id_];
+        (,,,,, uint256 hf) = IHealthFactorPool(g.pool).getUserAccountData(g.user);
+        if (hf >= g.maxHealthFactor) {
+            emit CallbackSkipped(id_, "healthy"); // the price dipped, but this position is still above its line
+            return;
+        }
+        uint256 amount = a.amount;
+        a.amount = 0;
+        address token = tokenOf[id_];
+        openTotalOf[token] -= amount;
+        // count tokens, not return values: what arrived from the vault, and what the pool really took
+        uint256 held = _balanceOf(token, address(this));
+        vault.releaseToken(token, address(this), amount);
+        uint256 got = _balanceOf(token, address(this)) - held;
+        held += got;
+        if (_tokenCall(token, abi.encodeWithSelector(0x095ea7b3, g.pool, got))) { // approve
+            (bool ok,) = g.pool.call(
+                abi.encodeWithSignature("repay(address,uint256,uint256,address)", token, got, uint256(2), g.user)
+            );
+            ok; // a refused repay just leaves the tokens here, and they go back below
+            _tokenCall(token, abi.encodeWithSelector(0x095ea7b3, g.pool, 0));
+        }
+        uint256 left = _balanceOf(token, address(this));
+        uint256 repaid = held > left ? held - left : 0; // a pool that sends tokens in instead cannot make this revert
+        if (repaid > got) repaid = got; // the allowance already caps it; never return more than arrived
+        uint256 back = got - repaid;
+        if (back != 0 && !_tokenCall(token, abi.encodeWithSelector(0xa9059cbb, b.issuer, back))) back = 0; // stays here
+        emit AutoRepaid(id_, g.user, repaid, hf, back);
+    }
+
+    function _tokenCall(address token_, bytes memory data_) internal returns (bool) {
+        (bool ok, bytes memory ret) = token_.call(data_);
+        return ok && (ret.length == 0 || (ret.length >= 32 && abi.decode(ret, (bool))));
+    }
+
+    /// An unused auto-repay goes back to the issuer when its guard closes (paid to a rescuer, refunded or cancelled).
+    function _returnAutoRepay(uint256 id_, address to_) internal {
+        uint256 amount = autoRepays[id_].amount;
+        if (amount == 0) return;
+        autoRepays[id_].amount = 0;
+        address token = tokenOf[id_];
+        openTotalOf[token] -= amount;
+        vault.releaseToken(token, to_, amount);
+        emit AutoRepaid(id_, guards[id_].user, 0, 0, amount);
+    }
+
     function _postToken(Kind kind_, string calldata title_, uint256 deadline_, address token_, uint256 amount_)
         internal
         returns (uint256 id)
@@ -483,7 +583,7 @@ contract HandshakeEscrow is AbstractCallback {
         }
         Guard storage g = guards[id_];
         if (g.user != address(0)) {
-            if (winner_ == g.user) {
+            if (winner_ == g.user || winner_ == address(this)) {
                 emit CallbackSkipped(id_, "self repay"); // repaying your own debt never pays your own bounty
                 return;
             }
@@ -543,6 +643,7 @@ contract HandshakeEscrow is AbstractCallback {
             vault.releaseToken(token, winner_, amount);
         }
         emit BountyPaid(id_, winner_, amount, via_, proofTx_);
+        _returnAutoRepay(id_, b.issuer);
     }
 
     function _refund(uint256 id_, Bounty storage b, uint8 via_) internal {
@@ -558,5 +659,6 @@ contract HandshakeEscrow is AbstractCallback {
             vault.releaseToken(token, b.issuer, amount);
         }
         emit BountyRefunded(id_, b.issuer, amount, via_);
+        _returnAutoRepay(id_, b.issuer);
     }
 }

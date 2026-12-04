@@ -129,7 +129,7 @@ contract HandshakeRunwayTest is HandshakeBase {
         _tick(); // stale pausedKeys entry dropped, nothing re-subscribed
         assertEq(rx.pausedCount(), 0);
         assertFalse(_wildLive());
-        assertEq(sys.liveCount(), 7); // the 6 escrow mirrors (5 + ProofCondition2 since aave-guard) + cron, nothing else
+        assertEq(sys.liveCount(), 9); // the 8 escrow mirrors (5 + ProofCondition2 since aave-guard + AutoRepaySet/AutoRepaid since guard-v2) + cron
     }
 
     function test_quietPinnedProofIsNeverThrottled() public {

@@ -33,7 +33,13 @@ NAMES+=("watcher forwards a front-runner's proof"); PATCHES+=('s/(restricted\[id
 # Aave guard (3 Dec): the health-factor gate, the payout's arm check, the self-repay refusal, the topic2 pin
 NAMES+=("arm() ignores the health factor"); PATCHES+=('s/if (hf >= g.maxHealthFactor) revert HealthyPosition(hf, g.maxHealthFactor);/\/\/ mutant/'); FILES+=("src/HandshakeEscrow.sol")
 NAMES+=("guard pays an unarmed repay"); PATCHES+=('s/if (g.pool != address(0) \&\& (g.armedAt == 0 || block.timestamp > g.armedAt + ARM_WINDOW)) {/if (false) {/'); FILES+=("src/HandshakeEscrow.sol")
-NAMES+=("escrow pays the owner's own repay"); PATCHES+=('s/if (winner_ == g.user) {/if (false) {/'); FILES+=("src/HandshakeEscrow.sol")
+NAMES+=("escrow pays the owner's own repay"); PATCHES+=('s/if (winner_ == g.user || /if (/'); FILES+=("src/HandshakeEscrow.sol")
+# Self-executing guards (guard v2): the escrow's HF check, the watcher's trigger, the escrow never paying itself, the unused repay going home
+NAMES+=("autoRepay ignores the health factor"); PATCHES+=('s/if (hf >= g.maxHealthFactor) {/if (false) {/'); FILES+=("src/HandshakeEscrow.sol")
+NAMES+=("watcher ignores the trigger price"); PATCHES+=('s/ || price > trigger) continue;/) continue;/'); FILES+=("src/HandshakeReactive.sol")
+NAMES+=("watcher forwards the escrow's own repay"); PATCHES+=('s/(raw == topic2Of\[id\] || winner == escrow)/raw == topic2Of[id]/'); FILES+=("src/HandshakeReactive.sol")
+NAMES+=("escrow pays its own bounty to itself"); PATCHES+=('s/ || winner_ == address(this)) {/) {/'); FILES+=("src/HandshakeEscrow.sol")
+NAMES+=("unused auto-repay kept when the guard closes"); PATCHES+=('s/_returnAutoRepay(id_, b.issuer);/\/\/ mutant/'); FILES+=("src/HandshakeEscrow.sol")
 NAMES+=("guard subscription drops the topic2 pin"); PATCHES+=('s/uint256 t2 = pinned2\[id_\] ? topic2Of\[id_\] : REACTIVE_IGNORE;/uint256 t2 = REACTIVE_IGNORE;/'); FILES+=("src/HandshakeReactive.sol")
 NAMES+=("allowlist emitted after the condition"); PATCHES+=('/function postProofFor/,/^    }/ { s/_allow(id, claimants_);/_setCondition(id, c_);/; t; s/_setCondition(id, c_);/_allow(id, claimants_);/ }'); FILES+=("src/HandshakeEscrow.sol")
 NAMES+=("fee sweep ignores the gas floor"); PATCHES+=('s/sent = bal - gasFloor;/sent = bal;/'); FILES+=("src/HandshakeEscrow.sol")

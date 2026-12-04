@@ -53,6 +53,11 @@ contract AaveGuardReplayTest is Test {
 
     uint256 constant PEAK = 59972950; // oracle WETH $1,756.86214363, 2026-11-20T14:29:25Z
     uint256 constant TROUGH = 60059650; // oracle WETH $1,580.98606524, 2026-11-20T19:18:25Z
+    /// Chainlink ETH/USD aggregator behind the Aave oracle's WETH source (0x9dA00D23...dfCc8) on Base
+    address constant AGG = 0xD772F6D9b7A35cb96fDdFE569964ab1C05017BF9;
+    bytes32 constant ANSWER_T0 = keccak256("AnswerUpdated(int256,uint256,uint256)");
+    uint256 constant CALLBACK_GAS = 400_000; // HandshakeReactive.CALLBACK_GAS: the gas limit every callback is requested with
+    uint256 constant REACTIVE_IGNORE = 0xa65f96fc951c35ead38878e0f0b7a3c744a6f5ccc1476b313353ce31712313ad;
 
     MockSystem sys;
     HandshakeReactive rx;
@@ -66,6 +71,8 @@ contract AaveGuardReplayTest is Test {
     address ownerE = makeAddr("owner-E-1.40");
     address ownerC = makeAddr("owner-C-1.10-guarded");
     address ownerD = makeAddr("owner-D-1.10-unguarded");
+    // F: HF 1.33, guard line 1.25 with a SELF-EXECUTING repay (guard v2): no rescuer needed, the bounty stays as the fallback
+    address ownerF = makeAddr("owner-F-1.33-auto");
     address rescuer = makeAddr("rescuer");
     address liquidator = makeAddr("liquidator");
 
@@ -161,8 +168,11 @@ contract AaveGuardReplayTest is Test {
             assembly { mstore(add(p, 36), sload(rx.slot)) }
             vm.recordLogs();
             vm.prank(PROXY);
-            (bool ok,) = address(esc).call(p);
+            uint256 g0 = gasleft();
+            (bool ok,) = address(esc).call{ gas: CALLBACK_GAS }(p);
+            uint256 used = g0 - gasleft();
             require(ok, "callback reverted");
+            console2.log("    callback delivered with the watcher's gas limit; gas used (incl. call overhead)", used);
             _pipe(vm.getRecordedLogs());
         }
     }
@@ -195,6 +205,56 @@ contract AaveGuardReplayTest is Test {
         console2.log("    guard id / HF when armed (1e18) / HF after repay", g.id, armedHf, _hf(g.owner));
         console2.log("    rescuer repaid / received (USDC units)", g.repay, got);
         return true;
+    }
+
+    /// The REAL AnswerUpdated logs the Chainlink aggregator emitted in (sPrev, to_], read from the archive RPC, go through the
+    /// reactive contract one by one, each at its own time (Base made 0.2 s blocks here), and only while the watcher's feed
+    /// subscription is live (the event cap may pause it). When a log makes the watcher request autoRepay, the fork is rolled
+    /// to that log's block and the callback is delivered there, as Reactive would deliver it seconds later.
+    function _feedLogs(uint256 to_) internal {
+        bytes32[] memory topics = new bytes32[](1);
+        topics[0] = ANSWER_T0;
+        Vm.EthGetLogs[] memory logs = vm.eth_getLogs(sPrev + 1, to_, AGG, topics);
+        uint256 baseTs = block.timestamp;
+        uint256 baseBlock = block.number;
+        for (uint256 i; i < logs.length; ++i) {
+            if (!sys.isLive(BASE, AGG, uint256(ANSWER_T0), REACTIVE_IGNORE)) {
+                if (rx.triggerOf(gF.id) == 0) break; // F's repay ran: the watcher unsubscribed the feed, nothing more is delivered
+                ++sFeedMissed; // paused by the event cap: Reactive would not deliver it
+                continue;
+            }
+            IReactive.LogRecord memory r;
+            r.chainId = BASE;
+            r.contractAddress = logs[i].emitter;
+            r.opCode = logs[i].topics.length;
+            r.topic0 = uint256(logs[i].topics[0]);
+            r.topic1 = uint256(logs[i].topics[1]);
+            r.topic2 = uint256(logs[i].topics[2]);
+            r.data = logs[i].data;
+            r.txHash = uint256(logs[i].transactionHash);
+            r.blockNumber = logs[i].blockNumber;
+            vm.warp(baseTs + (logs[i].blockNumber - baseBlock) / 5);
+            uint256 req = sys.payloadCount();
+            vm.prank(SYS);
+            rx.react(r);
+            ++sFeedLogs;
+            if (sys.payloadCount() == req) continue;
+            vm.rollFork(logs[i].blockNumber);
+            baseTs = block.timestamp;
+            baseBlock = block.number;
+            uint256 hfF = _hf(ownerF);
+            console2.log("  feed: AnswerUpdated at block / price (8 dec): autoRepay requested", logs[i].blockNumber, uint256(int256(r.topic1)));
+            console2.log("    Aave oracle WETH at that block / F HF", _ethPrice(), hfF);
+            _deliverCallbacks();
+            (uint256 autoLeft,,) = esc.autoRepays(gF.id);
+            if (autoLeft != 0) {
+                console2.log("    escrow refused it: healthy (Aave still reads the previous price)");
+            } else if (sFAutoAt == 0) {
+                sFAutoAt = block.number;
+                console2.log("  F AUTO-REPAID at block", block.number);
+                console2.log("    HF before / after, USDC repaid by the escrow", hfF, _hf(ownerF), gF.repay);
+            }
+        }
     }
 
     /// Every 3,000 blocks (10 min at 0.2 s) from the peak to the trough, plus each oracle update that crossed a line or 1.0
@@ -259,6 +319,35 @@ contract AaveGuardReplayTest is Test {
         assertGt(seizedUsd, coverUsd * 104 / 100, "liquidator took a bonus");
     }
 
+    uint256 sMinHfE;
+    uint256 sDLiq;
+    uint256 sPrev;
+    uint256 sFeedLogs;
+    uint256 sFAutoAt;
+    uint256 sFeedMissed;
+
+    /// One checkpoint: roll forward, print the state, run the real feed logs since the last checkpoint through the watcher
+    /// (F's self-executing repay), then the rescuer (A, C, and F's fallback bounty), then check D for liquidation.
+    function _step(uint256 b) internal {
+        _feedLogs(b);
+        sPrev = b;
+        vm.rollFork(b);
+        console2.log("block", b, "ts", block.timestamp);
+        console2.log("  WETH price (8 dec) / HF A / HF E", _ethPrice(), _hf(ownerA), _hf(ownerE));
+        console2.log("  HF C (guarded 1.10) / HF D (unguarded 1.10)", _hf(ownerC), _hf(ownerD));
+        console2.log("  HF F (self-executing 1.33)", _hf(ownerF));
+        _rescueIfUnderLine(gA);
+        _rescueIfUnderLine(gC);
+        // F: nobody runs a rescuer for it here, so only the self-executing repay can act (its bounty stays open as the fallback;
+        // a rescuer watching at block 59999692 would have been paid first, as for A)
+        if (_hf(ownerE) < sMinHfE) sMinHfE = _hf(ownerE);
+        if (sDLiq == 0 && _hf(ownerD) < 1e18) {
+            sDLiq = b;
+            console2.log("  D LIQUIDATABLE at block", b, "HF", _hf(ownerD));
+            _liquidateD();
+        }
+    }
+
     // ---------------------------------------------------------------- the replay
 
     function test_replay_20Nov2026EthDrop() public {
@@ -279,27 +368,32 @@ contract AaveGuardReplayTest is Test {
         a.owner = ownerA; a.line = 1.25e18; a.repay = debtA * 30 / 100; a.id = _post(ownerA, a.line, a.repay);
         e.owner = ownerE; e.line = 1.25e18; e.repay = debtE * 30 / 100; e.id = _post(ownerE, e.line, e.repay);
         c.owner = ownerC; c.line = 1.05e18; c.repay = debtC * 35 / 100; c.id = _post(ownerC, c.line, c.repay);
+        // F: same terms as A, plus a pre-funded repay of 30% of its debt, triggered by the feed at the price where HF ~ 1.25
+        uint256 debtF = _open(ownerF, 1.33e18);
+        G storage f = gF;
+        f.owner = ownerF; f.line = 1.25e18; f.repay = debtF * 30 / 100; f.id = _post(ownerF, f.line, f.repay);
+        int256 trigger = int256(p0 * 1.25e18 / _hf(ownerF));
+        deal(USDC, ownerF, IReplayERC20(USDC).balanceOf(ownerF) + f.repay);
+        vm.startPrank(ownerF);
+        IReplayERC20(USDC).approve(address(esc), f.repay);
+        vm.recordLogs();
+        esc.setAutoRepay(f.id, f.repay, AGG, trigger);
+        vm.stopPrank();
+        _pipe(vm.getRecordedLogs());
+        console2.log("  F auto-repay: amount (USDC units) / trigger price (8 dec)", f.repay, uint256(trigger));
+        // a watcher serving price-triggered repays needs a cap above the feed's rate (~35 updates/h in this drop)
+        rx.setEventCap(60, 1 hours);
         vm.expectRevert(abi.encodeWithSelector(HandshakeEscrow.HealthyPosition.selector, _hf(ownerA), 1.25e18));
         esc.arm(a.id);
 
         uint256[] memory cps = _checkpoints();
-        uint256 minHfE = type(uint256).max;
-        uint256 dLiquidatableAt;
-        for (uint256 i; i < cps.length; ++i) {
-            vm.rollFork(cps[i]);
-            uint256 p = _ethPrice();
-            console2.log("block", cps[i], "ts", block.timestamp);
-            console2.log("  WETH price (8 dec) / HF A / HF E", p, _hf(ownerA), _hf(ownerE));
-            console2.log("  HF C (guarded 1.10) / HF D (unguarded 1.10)", _hf(ownerC), _hf(ownerD));
-            _rescueIfUnderLine(a);
-            _rescueIfUnderLine(c);
-            if (_hf(ownerE) < minHfE) minHfE = _hf(ownerE);
-            if (dLiquidatableAt == 0 && _hf(ownerD) < 1e18) {
-                dLiquidatableAt = block.number;
-                console2.log("  D LIQUIDATABLE at block", block.number, "HF", _hf(ownerD));
-                _liquidateD();
-            }
-        }
+        sMinHfE = type(uint256).max;
+        sPrev = PEAK;
+        for (uint256 i; i < cps.length; ++i) _step(cps[i]);
+        uint256 minHfE = sMinHfE;
+        uint256 dLiquidatableAt = sDLiq;
+        uint256 feedLogs = sFeedLogs;
+        uint256 fAutoAt = sFAutoAt;
 
         // A: the line was crossed during the drop (exactly at the oracle update of block 59999692), the rescuer was paid
         assertEq(a.rescuedAt, 59999692, "A rescued at the oracle update that crossed 1.25");
@@ -316,6 +410,21 @@ contract AaveGuardReplayTest is Test {
         console2.log("TROUGH: HF A / E / C", _hf(ownerA), _hf(ownerE), _hf(ownerC));
         console2.log("TROUGH: HF D after its liquidation (max = no debt left)", _hf(ownerD));
 
+        // F repaid itself at the oracle update that crossed its line, from the real feed log; no rescuer was needed
+        console2.log("real AnswerUpdated logs piped through react()", feedLogs);
+        console2.log("feed logs not delivered (subscription paused by the cap)", sFeedMissed);
+        assertGt(feedLogs, 50, "the feed logs were read");
+        console2.log("feed logs not delivered (subscription paused by the cap)", sFeedMissed);
+        assertEq(sFeedMissed, 0, "the feed subscription stayed live");
+        console2.log("F auto-repaid at block", fAutoAt);
+        // the update that crossed (feed block 59999537) reached Aave's source only at 59999692, so that request was refused as
+        // "healthy"; the next feed update under the trigger, at 60000586, repaid
+        assertEq(fAutoAt, 60000586, "F repaid itself at the next feed update after Aave saw the crossing");
+        assertEq(f.rescuedAt, 0, "the bounty fallback was not needed");
+        assertGt(_hf(ownerF), 1.25e18);
+        (,,, HandshakeEscrow.Status fst,,,) = esc.bounties(f.id);
+        assertEq(uint8(fst), uint8(HandshakeEscrow.Status.Open), "F's bounty is still open as the fallback");
+        console2.log("TROUGH: HF F", _hf(ownerF));
         // the escrow's books: every guard either paid or still fully funded
         assertEq(IReplayERC20(USDC).balanceOf(address(esc.vault())), esc.openTotalOf(USDC));
     }
@@ -323,4 +432,5 @@ contract AaveGuardReplayTest is Test {
     G gA;
     G gE;
     G gC;
+    G gF;
 }

@@ -26,13 +26,25 @@ contract HandshakeReactive is AbstractReactive {
     uint256 public constant CONDITION2_TOPIC_0 =
         uint256(keccak256("ProofCondition2(uint256,uint256,address,uint256,bool,uint256,uint256,uint8,uint256)"));
 
+    uint256 public constant AUTOSET_TOPIC_0 = uint256(keccak256("AutoRepaySet(uint256,uint256,address,int256,uint256)"));
+    uint256 public constant AUTODONE_TOPIC_0 = uint256(keccak256("AutoRepaid(uint256,address,uint256,uint256,uint256)"));
+    /// Chainlink aggregators: AnswerUpdated(int256 indexed current, uint256 indexed roundId, uint256 updatedAt)
+    uint256 public constant ANSWER_UPDATED_TOPIC_0 = uint256(keccak256("AnswerUpdated(int256,uint256,uint256)"));
+
     uint64 internal constant CALLBACK_GAS = 400_000;
+    /// autoRepay reads the health factor and runs a real Aave repay: 359,748 gas measured on the 20 Nov replay, so it gets
+    /// more headroom than settle/expire callbacks.
+    uint64 internal constant AUTO_CALLBACK_GAS = 700_000;
     uint256 internal constant MAX_EXPIRIES_PER_TICK = 16;
     uint256 internal constant MAX_PROOFS_PER_LOG = 8;
     uint256 internal constant RETRY_AFTER = 3 hours;
     /// Guard bounties: the escrow may skip a proof ("not armed", "self repay") and the bounty must stay catchable, so the
     /// in-flight hold is short. Each extra proof costs its sender a real repay of at least minValue.
     uint256 internal constant GUARD_RETRY_AFTER = 5 minutes;
+    /// Self-executing guards: at most one autoRepay request per minute. Short on purpose: on Base, Aave's WETH price source
+    /// shows a new Chainlink answer ~30 s (152-155 blocks) after the aggregator's AnswerUpdated, so the first request can
+    /// land while Aave still reads the old price and be refused as "healthy"; the next update a minute later retries.
+    uint256 internal constant AUTO_RETRY_AFTER = 1 minutes;
 
     struct Watch {
         uint256 deadline;
@@ -78,6 +90,9 @@ contract HandshakeReactive is AbstractReactive {
     ///         delivered log, so the watcher unsubscribes it until the window ends; the bounty stays open and still refunds.
     event ProofThrottled(bytes32 indexed key, uint256 resumeAt);
     event ProofResumed(bytes32 indexed key);
+    /// @notice A watched feed reported `price` <= the guard's trigger: the escrow is asked to run the pre-funded repay
+    ///         (it repays only if the health factor it reads is under the line).
+    event AutoRepayRequested(uint256 indexed id, int256 price);
 
     address public immutable owner;
     uint256 public escrowChainId;
@@ -109,6 +124,14 @@ contract HandshakeReactive is AbstractReactive {
     mapping(bytes32 => Rate) public rates;
     bytes32[] public pausedKeys;
     uint256 internal constant MAX_RESUMES_PER_TICK = 8;
+    /// @notice Self-executing guards (AutoRepaySet): the price that triggers the escrow's pre-funded repay, the feed key, and
+    ///         the last request (its own in-flight hold, separate from the proof hold so a rescuer's repay is never delayed).
+    mapping(uint256 => int256) public triggerOf;
+    mapping(uint256 => bytes32) public feedKeyOf;
+    mapping(uint256 => uint256) public autoRequestedAt;
+    /// feed key => (chain id, feed address), so a paused feed subscription can be restored
+    mapping(bytes32 => uint256) internal _feedChain;
+    mapping(bytes32 => address) internal _feedAddr;
 
     constructor() payable {
         owner = msg.sender;
@@ -132,6 +155,8 @@ contract HandshakeReactive is AbstractReactive {
         SYSTEM.subscribe(chainId_, escrow_, REFUNDED_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
         SYSTEM.subscribe(chainId_, escrow_, ALLOWED_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
         SYSTEM.subscribe(chainId_, escrow_, CONDITION2_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+        SYSTEM.subscribe(chainId_, escrow_, AUTOSET_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+        SYSTEM.subscribe(chainId_, escrow_, AUTODONE_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
         _setCron(true);
         emit EscrowLinked(chainId_, escrow_);
     }
@@ -209,7 +234,13 @@ contract HandshakeReactive is AbstractReactive {
             else if (log_.topic0 == PAID_TOPIC_0 || log_.topic0 == REFUNDED_TOPIC_0) _close(log_.topic1);
             else if (log_.topic0 == ALLOWED_TOPIC_0) _onAllowed(log_);
             else if (log_.topic0 == CONDITION2_TOPIC_0) _onCondition2(log_);
+            else if (log_.topic0 == AUTOSET_TOPIC_0) _onAutoSet(log_);
+            else if (log_.topic0 == AUTODONE_TOPIC_0) _dropAuto(log_.topic1);
             return;
+        }
+        if (log_.topic0 == ANSWER_UPDATED_TOPIC_0) {
+            bytes32 fk = _feedKey(log_.chainId, log_.contractAddress);
+            if (keyRefs[fk] != 0) _onPrice(log_, fk);
         }
         _onProofCandidate(log_);
     }
@@ -301,6 +332,7 @@ contract HandshakeReactive is AbstractReactive {
                 delete _byKey[key];
             }
         }
+        _dropAuto(id_);
         emit Closed(id_);
     }
 
@@ -333,7 +365,8 @@ contract HandshakeReactive is AbstractReactive {
         if (++r.count > maxEventsPerWindow && !r.paused) {
             r.paused = true;
             pausedKeys.push(key_);
-            _subscription(_byKey[key_][0], false);
+            if (_feedAddr[key_] != address(0)) _feedSubscription(key_, false);
+            else _subscription(_byKey[key_][0], false);
             emit ProofThrottled(key_, uint256(r.windowStart) + eventWindow);
         }
     }
@@ -356,7 +389,8 @@ contract HandshakeReactive is AbstractReactive {
             r.paused = false;
             r.windowStart = uint64(block.timestamp);
             r.count = 0;
-            _subscription(_byKey[key][0], true);
+            if (_feedAddr[key] != address(0)) _feedSubscription(key, true);
+            else _subscription(_byKey[key][0], true);
             emit ProofResumed(key);
         }
     }
@@ -389,7 +423,7 @@ contract HandshakeReactive is AbstractReactive {
             }
             address winner = address(uint160(raw));
             if (winner == address(0)) continue;
-            if ((restricted[id] && !allowed[id][winner]) || (pinned2[id] && raw == topic2Of[id])) {
+            if ((restricted[id] && !allowed[id][winner]) || (pinned2[id] && (raw == topic2Of[id] || winner == escrow))) {
                 // not on the allowlist, or a guard's owner repaying their own debt: no callback, no destination gas
                 emit ProofIgnored(id, winner, log_.txHash);
                 continue;
@@ -401,6 +435,65 @@ contract HandshakeReactive is AbstractReactive {
                 "settleProof(address,uint256,address,bytes32)", address(0), id, winner, bytes32(log_.txHash)
             ));
         }
+    }
+
+    // ------------------------------------------------------------------ self-executing guards
+
+    function _onAutoSet(LogRecord calldata log_) internal {
+        uint256 id = log_.topic1;
+        (uint256 chainId, address feed, int256 trigger,) = abi.decode(log_.data, (uint256, address, int256, uint256));
+        if (feedKeyOf[id] != bytes32(0) || !watches[id].open || trigger <= 0) return; // duplicate, closed, or nonsense
+        bytes32 fk = _feedKey(chainId, feed);
+        feedKeyOf[id] = fk;
+        triggerOf[id] = trigger;
+        _byKey[fk].push(id);
+        if (keyRefs[fk]++ == 0) {
+            ++liveKeys; // a feed subscription is billed like a proof subscription, and capped the same way
+            _feedChain[fk] = chainId;
+            _feedAddr[fk] = feed;
+            _feedSubscription(fk, true);
+        }
+    }
+
+    /// The pre-funded repay ran (or went back to the issuer), or the guard closed: stop watching its price.
+    function _dropAuto(uint256 id_) internal {
+        bytes32 fk = feedKeyOf[id_];
+        if (fk == bytes32(0) || triggerOf[id_] == 0) return;
+        triggerOf[id_] = 0;
+        if (keyRefs[fk] > 0 && --keyRefs[fk] == 0) {
+            --liveKeys;
+            if (!rates[fk].paused) _feedSubscription(fk, false);
+            delete rates[fk];
+            delete _byKey[fk];
+        }
+    }
+
+    function _onPrice(LogRecord calldata log_, bytes32 fk_) internal {
+        _meter(fk_);
+        int256 price = int256(log_.topic1);
+        uint256[] storage ids = _byKey[fk_];
+        uint256 n = ids.length;
+        uint256 sent;
+        for (uint256 i; i < n && sent < MAX_PROOFS_PER_LOG; ++i) {
+            uint256 id = ids[i];
+            Watch storage w = watches[id];
+            int256 trigger = triggerOf[id];
+            if (trigger == 0 || !w.open || block.timestamp >= w.deadline || price > trigger) continue;
+            if (autoRequestedAt[id] != 0 && block.timestamp < autoRequestedAt[id] + AUTO_RETRY_AFTER) continue;
+            autoRequestedAt[id] = block.timestamp;
+            ++sent;
+            emit AutoRepayRequested(id, price);
+            _callbackWithGas(abi.encodeWithSignature("autoRepay(address,uint256)", address(0), id), AUTO_CALLBACK_GAS);
+        }
+    }
+
+    function _feedKey(uint256 chainId_, address feed_) internal pure returns (bytes32) {
+        return keccak256(abi.encode("feed", chainId_, feed_));
+    }
+
+    function _feedSubscription(bytes32 fk_, bool on_) internal {
+        if (on_) SYSTEM.subscribe(_feedChain[fk_], _feedAddr[fk_], ANSWER_UPDATED_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
+        else SYSTEM.unsubscribe(_feedChain[fk_], _feedAddr[fk_], ANSWER_UPDATED_TOPIC_0, REACTIVE_IGNORE, REACTIVE_IGNORE, REACTIVE_IGNORE);
     }
 
     // ------------------------------------------------------------------ deadlines
@@ -424,10 +517,14 @@ contract HandshakeReactive is AbstractReactive {
     // ------------------------------------------------------------------ helpers
 
     function _callback(bytes memory payload_) internal {
+        _callbackWithGas(payload_, CALLBACK_GAS);
+    }
+
+    function _callbackWithGas(bytes memory payload_, uint64 gas_) internal {
         SYSTEM.requestCallbackV_1_0(ISystemContract.CallbackConfiguration_V_1_0({
             chainId: escrowChainId,
             recipient: escrow,
-            gasLimit: CALLBACK_GAS,
+            gasLimit: gas_,
             payload: payload_
         }));
     }

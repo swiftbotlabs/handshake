@@ -33,7 +33,7 @@ positions, their accrued interest and the guards carry over; the oracle and its 
 prices the positions at what Aave really used at that block. At each checkpoint the rescuer logic of `script/rescuer.sh`
 runs in Solidity: if HF < the guard's line it calls `arm(id)`, repays the guard's minimum on the owner's behalf, the real
 Repay log goes through `HandshakeReactive.react()` (mock system contract) and its `settleProof` callback is delivered as
-Base's callback proxy. The test asserts the exact blocks below.
+Base's callback proxy. The test asserts the exact blocks below (A 59999692, C 59989037, D 60058672, F 60000586).
 
 | Position | Start HF (block 59972950) | Guard |
 |---|---|---|
@@ -41,6 +41,7 @@ Base's callback proxy. The test asserts the exact blocks below.
 | E | 1.40 | line 1.25, same terms |
 | C | 1.10 | line 1.05, pays back a repay of 35% of the debt + 2% |
 | D | 1.10 | none (C's twin) |
+| F | 1.33 | line 1.25, same bounty as A, **plus a self-executing repay** (guard v2) of 30% of the debt, triggered by the Chainlink feed at $1,651.19 (the price where F's HF = 1.25); no rescuer watches F |
 
 **Plainly: a position at HF 1.40 does not cross 1.25 in this drop.** E bottoms at HF 1.2598 at the trough, and `arm()` still
 reverts there (asserted). A 1.40 position would need a fall of 10.7%; this one was 10.0%. So the guarded position the brief
@@ -58,52 +59,69 @@ asked for starts at **HF 1.33** instead (A), and E is kept to show the line hold
   seizes 0.878471 WETH worth $1,402.03: the liquidator gains $60.37 (4.50%, Aave's 5% bonus less its protocol share), and D
   pays that out of its collateral. C, the same position with a guard, was rescued 3 h 52 min earlier for a 9.39 USDC tip
   and was never near liquidation.
+- **F repays itself, with no rescuer (guard v2).** The aggregator's real `AnswerUpdated` logs (58 of them, from the peak until
+  F's repay; the watcher then unsubscribes) go through `react()` one by one, each at its own block. The event cap is set
+  to 60/h for this watcher; the feed subscription was never paused (asserted).
+
+  | Feed log block (UTC) | Feed price | Aave oracle at that block | F HF there | escrow `autoRepay` |
+  |---|---|---|---|---|
+  | 59999537 (15:58:03) | $1,650.71 | $1,653.25 | 1.2515 | refused: "healthy" (171,305 gas) |
+  | 60000586 (16:01:32) | $1,644.33 | $1,650.71 | 1.2496 | **repaid 332.93 USDC from the escrow; HF -> 1.7852** (359,748 gas) |
+
+  Aave's WETH source shows each new Chainlink answer 152-155 blocks (~30 s) after the aggregator's `AnswerUpdated`
+  (measured for the six updates at blocks 59996985-59999537). So the request for the update that crossed the line landed
+  while Aave still read the old price and was refused; the next update below the trigger, a minute-plus later, repaid.
+  **F was repaid 178 s after Aave's price crossed its line (block 59999692)**, versus 0 s for A, whose rescuer acted at
+  that block. F's bounty stays open as the fallback; a rescuer watching F at 59999692 would have been paid first (seen in a
+  run with the fallback rescuer switched on). At the trough F is at HF 1.7097.
 - The escrow's vault equals its open USDC total at the end (asserted).
 
 ## Every checkpoint
 
 HF values as read from `Pool.getUserAccountData` on the fork; "-" = no debt left.
 
-| Base block | UTC (20 Nov 2026) | Aave oracle WETH | HF A (1.33, line 1.25) | HF E (1.40, line 1.25) | HF C (1.10, line 1.05) | HF D (1.10, no guard) | event |
-|---|---|---|---|---|---|---|---|
-| 59975950 | 14:39:25 | $1,744.00 | 1.3203 | 1.3897 | 1.0919 | 1.0919 |  |
-| 59978950 | 14:49:25 | $1,736.16 | 1.3143 | 1.3835 | 1.0870 | 1.0870 |  |
-| 59981950 | 14:59:25 | $1,739.27 | 1.3167 | 1.3860 | 1.0890 | 1.0890 |  |
-| 59984950 | 15:09:25 | $1,726.28 | 1.3068 | 1.3756 | 1.0808 | 1.0808 |  |
-| 59987950 | 15:19:25 | $1,689.20 | 1.2788 | 1.3461 | 1.0576 | 1.0576 |  |
-| 59989036 | 15:23:02 | $1,680.37 | 1.2721 | 1.3390 | 1.0521 | 1.0521 |  |
-| 59989037 | 15:23:03 | $1,675.21 | 1.2682 | 1.3349 | 1.0489 | 1.0489 | **C under its line: arm (HF 1.0489) + repay 469.63 USDC; guard paid 479.02 USDC; HF after 1.6136** |
-| 59990950 | 15:29:25 | $1,674.87 | 1.2679 | 1.3347 | 1.6133 | 1.0487 |  |
-| 59993950 | 15:39:25 | $1,667.16 | 1.2621 | 1.3285 | 1.6059 | 1.0438 |  |
-| 59996950 | 15:49:25 | $1,652.22 | 1.2508 | 1.3166 | 1.5915 | 1.0345 |  |
-| 59999691 | 15:58:33 | $1,653.25 | 1.2515 | 1.3174 | 1.5925 | 1.0351 |  |
-| 59999692 | 15:58:34 | $1,650.71 | 1.2496 | 1.3154 | 1.5900 | 1.0335 | **A under its line: arm (HF 1.2496) + repay 332.93 USDC; guard paid 339.58 USDC; HF after 1.7852** |
-| 59999950 | 15:59:25 | $1,650.71 | 1.7852 | 1.3154 | 1.5900 | 1.0335 |  |
-| 60002950 | 16:09:25 | $1,646.12 | 1.7802 | 1.3117 | 1.5856 | 1.0307 |  |
-| 60005950 | 16:19:25 | $1,643.60 | 1.7775 | 1.3097 | 1.5832 | 1.0291 |  |
-| 60008950 | 16:29:25 | $1,638.19 | 1.7716 | 1.3054 | 1.5780 | 1.0257 |  |
-| 60011950 | 16:39:25 | $1,644.05 | 1.7780 | 1.3101 | 1.5836 | 1.0294 |  |
-| 60014950 | 16:49:25 | $1,640.10 | 1.7737 | 1.3069 | 1.5798 | 1.0269 |  |
-| 60017950 | 16:59:25 | $1,640.17 | 1.7738 | 1.3070 | 1.5799 | 1.0269 |  |
-| 60020950 | 17:09:25 | $1,629.91 | 1.7627 | 1.2988 | 1.5700 | 1.0205 |  |
-| 60023950 | 17:19:25 | $1,627.50 | 1.7601 | 1.2969 | 1.5677 | 1.0190 |  |
-| 60026950 | 17:29:25 | $1,631.41 | 1.7643 | 1.3000 | 1.5714 | 1.0214 |  |
-| 60029950 | 17:39:25 | $1,621.75 | 1.7538 | 1.2923 | 1.5621 | 1.0154 |  |
-| 60032950 | 17:49:25 | $1,622.81 | 1.7550 | 1.2931 | 1.5631 | 1.0160 |  |
-| 60035950 | 17:59:25 | $1,625.82 | 1.7582 | 1.2955 | 1.5660 | 1.0179 |  |
-| 60038950 | 18:09:25 | $1,627.76 | 1.7603 | 1.2971 | 1.5679 | 1.0191 |  |
-| 60041950 | 18:19:25 | $1,635.95 | 1.7692 | 1.3036 | 1.5758 | 1.0243 |  |
-| 60044950 | 18:29:25 | $1,634.39 | 1.7675 | 1.3024 | 1.5743 | 1.0233 |  |
-| 60047950 | 18:39:25 | $1,638.20 | 1.7716 | 1.3054 | 1.5780 | 1.0257 |  |
-| 60050950 | 18:49:25 | $1,610.86 | 1.7420 | 1.2836 | 1.5516 | 1.0086 |  |
-| 60053950 | 18:59:25 | $1,623.12 | 1.7553 | 1.2934 | 1.5634 | 1.0162 |  |
-| 60056950 | 19:09:25 | $1,609.87 | 1.7410 | 1.2828 | 1.5507 | 1.0079 |  |
-| 60058671 | 19:15:09 | $1,598.97 | 1.7292 | 1.2741 | 1.5402 | 1.0011 |  |
-| 60058672 | 19:15:10 | $1,595.99 | 1.7260 | 1.2718 | 1.5373 | 0.9992 | **D under 1.0 (HF 0.9992): liquidated** |
-| 60059650 | 19:18:25 | $1,580.99 | 1.7097 | 1.2598 | 1.5228 | - |  |
+| Base block | UTC (20 Nov 2026) | Aave oracle WETH | HF A (1.33, line 1.25) | HF E (1.40, line 1.25) | HF C (1.10, line 1.05) | HF D (1.10, no guard) | HF F (1.33, line 1.25, self-executing) | event |
+|---|---|---|---|---|---|---|---|---|
+| 59975950 | 14:39:25 | $1,744.00 | 1.3203 | 1.3897 | 1.0919 | 1.0919 | 1.3203 |  |
+| 59978950 | 14:49:25 | $1,736.16 | 1.3143 | 1.3835 | 1.0870 | 1.0870 | 1.3143 |  |
+| 59981950 | 14:59:25 | $1,739.27 | 1.3167 | 1.3860 | 1.0890 | 1.0890 | 1.3167 |  |
+| 59984950 | 15:09:25 | $1,726.28 | 1.3068 | 1.3756 | 1.0808 | 1.0808 | 1.3068 |  |
+| 59987950 | 15:19:25 | $1,689.20 | 1.2788 | 1.3461 | 1.0576 | 1.0576 | 1.2788 |  |
+| 59989036 | 15:23:02 | $1,680.37 | 1.2721 | 1.3390 | 1.0521 | 1.0521 | 1.2721 |  |
+| 59989037 | 15:23:03 | $1,675.21 | 1.2682 | 1.3349 | 1.0489 | 1.0489 | 1.2682 | **C under its line: arm (HF 1.0489) + repay 469.63 USDC; guard paid 479.02 USDC; HF after 1.6136** |
+| 59990950 | 15:29:25 | $1,674.87 | 1.2679 | 1.3347 | 1.6133 | 1.0487 | 1.2679 |  |
+| 59993950 | 15:39:25 | $1,667.16 | 1.2621 | 1.3285 | 1.6059 | 1.0438 | 1.2621 |  |
+| 59996950 | 15:49:25 | $1,652.22 | 1.2508 | 1.3166 | 1.5915 | 1.0345 | 1.2508 |  |
+| 59999691 | 15:58:33 | $1,653.25 | 1.2515 | 1.3174 | 1.5925 | 1.0351 | 1.2515 |  |
+| 59999692 | 15:58:34 | $1,650.71 | 1.2496 | 1.3154 | 1.5900 | 1.0335 | 1.2496 | **A under its line: arm (HF 1.2496) + repay 332.93 USDC; guard paid 339.58 USDC; HF after 1.7852** |
+| 59999950 | 15:59:25 | $1,650.71 | 1.7852 | 1.3154 | 1.5900 | 1.0335 | 1.2496 |  |
+| 60002950 | 16:09:25 | $1,646.12 | 1.7802 | 1.3117 | 1.5856 | 1.0307 | 1.7802 |  |
+| 60005950 | 16:19:25 | $1,643.60 | 1.7775 | 1.3097 | 1.5832 | 1.0291 | 1.7775 |  |
+| 60008950 | 16:29:25 | $1,638.19 | 1.7716 | 1.3054 | 1.5780 | 1.0257 | 1.7716 |  |
+| 60011950 | 16:39:25 | $1,644.05 | 1.7780 | 1.3101 | 1.5836 | 1.0294 | 1.7780 |  |
+| 60014950 | 16:49:25 | $1,640.10 | 1.7737 | 1.3069 | 1.5798 | 1.0269 | 1.7737 |  |
+| 60017950 | 16:59:25 | $1,640.17 | 1.7738 | 1.3070 | 1.5799 | 1.0269 | 1.7738 |  |
+| 60020950 | 17:09:25 | $1,629.91 | 1.7627 | 1.2988 | 1.5700 | 1.0205 | 1.7627 |  |
+| 60023950 | 17:19:25 | $1,627.50 | 1.7601 | 1.2969 | 1.5677 | 1.0190 | 1.7601 |  |
+| 60026950 | 17:29:25 | $1,631.41 | 1.7643 | 1.3000 | 1.5714 | 1.0214 | 1.7643 |  |
+| 60029950 | 17:39:25 | $1,621.75 | 1.7538 | 1.2923 | 1.5621 | 1.0154 | 1.7538 |  |
+| 60032950 | 17:49:25 | $1,622.81 | 1.7550 | 1.2931 | 1.5631 | 1.0160 | 1.7550 |  |
+| 60035950 | 17:59:25 | $1,625.82 | 1.7582 | 1.2955 | 1.5660 | 1.0179 | 1.7582 |  |
+| 60038950 | 18:09:25 | $1,627.76 | 1.7603 | 1.2971 | 1.5679 | 1.0191 | 1.7603 |  |
+| 60041950 | 18:19:25 | $1,635.95 | 1.7692 | 1.3036 | 1.5758 | 1.0243 | 1.7692 |  |
+| 60044950 | 18:29:25 | $1,634.39 | 1.7675 | 1.3024 | 1.5743 | 1.0233 | 1.7675 |  |
+| 60047950 | 18:39:25 | $1,638.20 | 1.7716 | 1.3054 | 1.5780 | 1.0257 | 1.7716 |  |
+| 60050950 | 18:49:25 | $1,610.86 | 1.7420 | 1.2836 | 1.5516 | 1.0086 | 1.7420 |  |
+| 60053950 | 18:59:25 | $1,623.12 | 1.7553 | 1.2934 | 1.5634 | 1.0162 | 1.7553 |  |
+| 60056950 | 19:09:25 | $1,609.87 | 1.7410 | 1.2828 | 1.5507 | 1.0079 | 1.7410 |  |
+| 60058671 | 19:15:09 | $1,598.97 | 1.7292 | 1.2741 | 1.5402 | 1.0011 | 1.7292 |  |
+| 60058672 | 19:15:10 | $1,595.99 | 1.7260 | 1.2718 | 1.5373 | 0.9992 | 1.7260 | **D under 1.0 (HF 0.9992): liquidated** |
+| 60059650 | 19:18:25 | $1,580.99 | 1.7097 | 1.2598 | 1.5228 | - | 1.7097 |  |
 
 ## Not proven here
 
+- Guard v2 (F) is not deployed anywhere; the live mainnet pair runs v1. The 60/h event cap is the replay's setting; the live
+  watcher's cap is 3/h, under which this feed subscription would be paused during a crash.
 - The rescuer and the Reactive callback are simulated inside the test (the same logic as `script/rescuer.sh`, the real
   `react()` against a mock system contract, the callback delivered as Base's callback proxy). Nothing shows that a real
   third-party rescuer would have been watching on 20 Nov.

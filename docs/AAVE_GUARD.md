@@ -102,6 +102,50 @@ test `test_control_ungatedGuardPaysUnarmedRepay` shows the difference.
 - Guards on the same position share one subscription (reference counted). The event cap (set to 3/hour on this watcher)
   still bounds the REACT bill.
 
+## Self-executing mode (guard v2: in the code and tests, not deployed)
+
+A rescuer is an offer someone has to take up. In guard v2 the owner can also pre-fund the repay itself, so the chain does it:
+
+1. `setAutoRepay(id, amount, feed, triggerPrice)` (the guard's issuer): moves `amount` of the guard's debt asset into the
+   vault and emits `AutoRepaySet`. One per guard. Only health-factor-gated guards, and only in the guard's own debt reserve.
+2. The reactive contract mirrors it and subscribes to the price feed's `AnswerUpdated(int256 indexed current, ...)` (Chainlink
+   ETH / USD on Base: aggregator `0xD772F6D9b7A35cb96fDdFE569964ab1C05017BF9`, the source behind Aave's own WETH price).
+3. When a reported price is at or under the trigger, it asks for the `autoRepay(id)` callback (at most once a minute).
+4. `autoRepay` on Base reads the health factor from the Aave Pool. **The price is only the trigger: it repays only if HF is
+   under the guard's line.** Then the escrow calls `Pool.repay(asset, amount, 2, owner)` itself. What the pool does not take
+   (a smaller debt, or a refused repay) goes straight back to the owner; the amount repaid is counted from token balances,
+   not from what the pool returns. A refused or partial repay never makes the callback revert.
+5. The bounty stays open as the fallback: if the auto-repay did not lift HF above the line (or ran out), a rescuer can still
+   arm and repay and be paid. The escrow's own repay names the escrow as repayer; the watcher ignores it and the escrow
+   refuses to pay itself. When the guard closes (paid, refunded or cancelled) an unused auto-repay goes back to the owner.
+
+**Shown on the real 20 Nov 2026 drop** (`evidence/eth-drop-replay.md`): position F (HF 1.33, line 1.25, trigger at the price
+where HF = 1.25, no rescuer watching) was fed the aggregator's real `AnswerUpdated` logs, each at its own block. The update
+that crossed the line (block 59999537, $1,650.71) made the watcher ask; Aave still read $1,653.25 there (HF 1.2515), so the
+escrow refused it as "healthy". The next update under the trigger (block 60000586, $1,644.33; Aave by then at $1,650.71, HF
+1.2496) repaid 332.93 USDC from the escrow, HF 1.2496 -> 1.7852, 178 s after Aave's price crossed the line. Its bounty was
+never needed. The `autoRepay` callback used 359,748 gas on the real pool; v2 requests it with a 700k limit (settle and
+expire keep 400k). Unit tests: `test/AaveGuardAuto.t.sol` (10). Mutants: `script/mutants.sh` plants 5 bugs in this path (HF
+check off, trigger ignored, the escrow's own repay forwarded, the escrow paying itself, the unused repay kept) and the
+suite kills them.
+
+Trade-offs, measured:
+- **Every price update is billed.** Reactive filters on exact topic values, not ranges, so the watcher receives every
+  `AnswerUpdated` and compares the price itself. During the 20 Nov drop the aggregator emitted 10-24 updates per 30 min
+  (~35/h). At the watcher's 0.0231 REACT per delivered log (its `setBurnRate` setting) that is ~0.8 REACT/h while the market moves, about $0.001/h at
+  $0.0017. Cheap, but the live watcher's event cap is 3/h: a feed subscription under that cap would be paused most of a
+  crash. A watcher that serves auto-repays needs a cap of ~60/h (the replay sets 60), and `fundedUntil()` then budgets every open
+  subscription at that rate.
+- **The feed runs ~30 s ahead of Aave.** On Base, Aave's WETH source shows each new Chainlink answer 152-155 blocks
+  (30-31 s) after the aggregator's `AnswerUpdated` (measured for six updates on 20 Nov, blocks 59996985-59999537). So the
+  request for the update that crosses the line lands while Aave still reads the old price, and the escrow refuses it as
+  "healthy". That is why the auto-repay hold is 1 minute (not the guards' 5): the next update below the trigger retries,
+  and by then Aave has the crossing price. The replay shows this exact sequence. Set the trigger at the line price
+  (`price now x line / HF now`), as F does.
+- **Capital.** The auto-repay amount sits in the vault until it is used or the guard closes, like the bounty.
+- **Not proven live:** no v2 contract is deployed; the mainnet pair in `deployments-aave-guard.json` is the v1 code. That
+  Reactive mainnet delivers Base `AnswerUpdated` logs to `react()` is shown only with the mock system contract.
+
 ## Costs
 
 The setup is done once and can serve many guards and other bounties. Base gas is from the fork rehearsal
