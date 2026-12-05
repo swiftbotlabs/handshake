@@ -1,4 +1,7 @@
-# Guard view snapshot worker
+# Guard view snapshot worker (NOT DEPLOYED)
+
+Status 5 Dec 2026: built and tested locally, not deployed. A test deploy on Cloudflare's edge got HTTP 429 from the public RPCs, so the live
+Guard view stays a static page that reads the chain from the visitor's browser (`web/guard/guard.js`).
 
 `worker.js` is the `main` of the static-assets worker that serves the app. It runs only for `/handshake/guard/`, `/handshake/guard/index.html`
 and `/handshake/guard/snap.json` (`run_worker_first`); every other path is plain static assets.

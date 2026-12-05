@@ -1,3 +1,4 @@
+// NOT DEPLOYED (5 Dec 2026): see README.md in this folder. The live Guard view is static and reads the chain from the browser.
 // Handshake Guard view: server-side snapshot. Runs only for /handshake/guard/ and /handshake/guard/snap.json (wrangler run_worker_first);
 // every other path of the apps site is served by the static assets without touching this code.
 // A Durable Object (GuardSnap) reads the same public RPCs as the page once a minute on its own alarm, with a generous time budget, and keeps
