@@ -1,19 +1,19 @@
 {
- "generated_utc": "2026-11-25 12:34:38",
+ "generated_utc": "2026-12-07 21:30:35",
  "latest_blocks": {
-  "84532": 63441020,
-  "5318007": 9217388
+  "84532": 68785301,
+  "5318007": 10201823
  },
  "base": {
   "proofs": 9,
   "paid": 7,
   "ignored": 2,
-  "cron": 4,
+  "cron": 5,
   "skipped": 0,
   "stuck": 0,
   "inflight": 0,
   "issuer": 1,
-  "open": 1,
+  "open": 0,
   "orphan": 0,
   "median": 2,
   "max": 2,
@@ -34,6 +34,6 @@
   "max": null,
   "rows": 3
  },
- "totals_line": "9 proofs seen, 7 paid, 2 ignored by design, 4 unattended refunds, 0 stuck; median 2 s proof to payout (max 2 s)",
+ "totals_line": "9 proofs seen, 7 paid, 2 ignored by design, 5 unattended refunds, 0 stuck; median 2 s proof to payout (max 2 s)",
  "rows": 18
 }
